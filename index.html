@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Convert — .txt to .xlsx Converter</title>
+    <meta name="description" content="Free, zero-upload browser converter turning .txt, .tsv, .log, .out, Markdown tables, and key-value text into styled multi-sheet Excel (.xlsx) workbooks." />
+    <meta name="theme-color" content="#151513" />
+    <meta property="og:title" content="Convert — .txt to .xlsx" />
+    <meta property="og:description" content="Private in-browser .txt to .xlsx workbook converter. Zero uploads, zero storage costs." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://harsh.bet/convert/" />
+    <link rel="canonical" href="https://harsh.bet/convert/" />
+    <link rel="icon" type="image/svg+xml" href="/convert/favicon.svg" />
+    <link rel="manifest" href="/convert/manifest.webmanifest" />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem('harsh-theme');
+          const theme = saved === 'light' || saved === 'dark'
+            ? saved
+            : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          document.documentElement.dataset.theme = theme;
+        } catch {
+          document.documentElement.dataset.theme = 'dark';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

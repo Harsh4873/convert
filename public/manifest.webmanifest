@@ -1,0 +1,17 @@
+{
+  "name": "Convert — .txt to .xlsx",
+  "short_name": "Convert",
+  "start_url": "/convert/",
+  "scope": "/convert/",
+  "display": "standalone",
+  "background_color": "#151513",
+  "theme_color": "#151513",
+  "icons": [
+    {
+      "src": "/convert/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
