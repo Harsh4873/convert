@@ -1,0 +1,105 @@
+import type { FileItem, Work } from '../types';
+import type { Done } from '../lib/engine';
+import { TYPES, writeText } from '../lib/output';
+import { aboutSheet, sheetOf, stackSheets, type Sheet } from '../lib/sheets';
+import { writeXlsx } from '../lib/xlsx-write';
+import { zip } from '../lib/zip';
+
+export interface Built {
+  blob: Blob;
+  name: string;
+  notes: string[];
+  rows: number;
+  columns: number;
+  sheets: number;
+}
+
+export const baseName = (name: string) => name.replace(/\.(?:gz|zip)$/i, '').replace(/\.[A-Za-z0-9]{1,8}$/, '').trim() || name;
+export const sheetName = (file: FileItem) => file.sheet?.trim() || baseName(file.name);
+
+/** The files a download is made from. */
+export const chosenFiles = (work: Work, current: string | null) => (work.output.which === 'one' ? work.files.filter((file) => file.id === current) : work.files);
+
+/** A name for the download when nobody has typed one. */
+export function usualName(work: Work, current: string | null): string {
+  const files = chosenFiles(work, current);
+  if (files.length === 0) return 'table';
+  const [first] = files;
+  if (files.length === 1) return baseName(first.name);
+  const books = new Set(files.map((file) => file.name.split(', ')[0]));
+  return books.size === 1 ? [...books][0] : `${baseName(first.name)} and ${files.length - 1} more`;
+}
+
+// eslint-disable-next-line no-control-regex
+export const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 120) || 'table';
+
+/** The tables a download would hold, one for each sheet or file. */
+export function sheetsFor(work: Work, current: string | null, done: (file: FileItem) => Done): Sheet[] {
+  const files = chosenFiles(work, current);
+  const sheets = files.map((file) => sheetOf(sheetName(file), done(file).view));
+  return work.output.which === 'stacked' && sheets.length > 1 ? [stackSheets(files.map((file, index) => ({ ...sheets[index], name: file.name })))] : sheets;
+}
+
+export async function buildDownload(work: Work, current: string | null, done: (file: FileItem) => Done, given = ''): Promise<Built> {
+  const { output } = work;
+  const files = chosenFiles(work, current);
+  const sheets = sheetsFor(work, current, done);
+  const base = safeName(given.trim() || usualName(work, current));
+  const { ending, mime } = TYPES[output.type];
+  const name = base.toLowerCase().endsWith(`.${ending}`) ? base : `${base}.${ending}`;
+  const totals = { rows: sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0), columns: Math.max(0, ...sheets.map((sheet) => sheet.columns.length)), sheets: sheets.length };
+  if (output.type === 'xlsx') {
+    const all = output.about ? [...sheets, aboutSheet(files.map((file) => ({ name: file.name, view: done(file).view })))] : sheets;
+    const { blob, notes } = await writeXlsx(all, output);
+    return { blob, name, notes, ...totals };
+  }
+  const type = output.type;
+  // Without this mark Excel shows letters such as é wrongly when it opens a CSV file.
+  const accented = (text: string) => /[^\u0000-\u007f]/.test(text);
+  const mark = (sheet: Sheet) => (type === 'csv' && (sheet.columns.some((column) => accented(column.name)) || sheet.rows.some((row) => sheet.at.some((at) => accented(row[at])))) ? '\ufeff' : '');
+  const parts = function* parts(sheet: Sheet): Generator<string> { yield mark(sheet); yield* writeText(sheet, type, output); };
+  if (sheets.length === 1) return { blob: new Blob([...joined(parts(sheets[0]))], { type: mime }), name, notes: [], ...totals };
+  const used = new Set<string>();
+  const packed = sheets.map((sheet) => {
+    const wanted = safeName(sheet.name);
+    let own = wanted;
+    for (let number = 2; used.has(own.toLowerCase()); number += 1) own = `${wanted} ${number}`;
+    used.add(own.toLowerCase());
+    return { name: `${own}.${ending}`, parts: { [Symbol.iterator]: () => parts(sheet) } };
+  });
+  return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(new RegExp(`\\.${ending}$`, 'i'), '')}.zip`, notes: [], ...totals };
+}
+
+/** Gather small pieces into larger ones, so a long file isn't a million tiny parts. */
+function* joined(parts: Iterable<string>): Generator<string> {
+  let held = '';
+  for (const part of parts) {
+    held += part;
+    if (held.length > 262_144) { yield held; held = ''; }
+  }
+  if (held) yield held;
+}
+
+/** The first lines of a text download, to look at before saving it. */
+export function peek(sheet: Sheet, work: Work, lines = 12): string {
+  if (work.output.type === 'xlsx') return '';
+  let out = '';
+  let count = 0;
+  for (const part of writeText({ ...sheet, rows: sheet.rows.slice(0, 40) }, work.output.type, work.output)) {
+    out += part;
+    count += part.split('\n').length - 1;
+    if (count >= lines) break;
+  }
+  return out.split(/\r?\n/).slice(0, lines).join('\n').trimEnd();
+}
+
+export function saveBlob(blob: Blob, name: string) {
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
