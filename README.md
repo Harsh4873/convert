@@ -8,11 +8,13 @@ All parsing and `.xlsx` workbook generation run directly in the browser via `exc
 
 ## Features
 
-- **Auto-detection:** TSV, CSV, pipe/Markdown tables (strips divider rows), semicolon, whitespace/fixed-width CLI output (Slurm, R, pandas), `key: value` blocks, JSONL/NDJSON, and raw lines.
-- **Real Excel cell typing:** Infers `integer`, `decimal`, `scientific`, `currency`, `percent`, `boolean`, `date`, and `text` (preserving leading-zero IDs), with per-column overrides.
-- **Multi-file workbooks:** Drop multiple files for separate worksheets, or merge them into one sheet with a `_source_file` column.
-- **Styled output:** Frozen header row, AutoFilter, zebra striping, auto-fit column widths, four header themes, and an optional `Summary` sheet with missing counts and numeric min/max/mean/median.
-- **Quick edits & exports:** Inline header/cell editing, column exclusion, live filtering, pagination, and one-click `.xlsx`, `.csv`, `.tsv`, or Copy TSV.
+Five hash-routed tabs (`#convert`, `#columns`, `#clean`, `#presets`, `#settings`) plus documentation at `https://harsh.bet/convert/documentation/`:
+
+- **Auto-detection:** TSV, CSV, pipe/Markdown tables (strips divider rows), semicolon, whitespace/fixed-width CLI output (Slurm, R, pandas), `key: value` blocks, JSONL/NDJSON, and raw lines — plus four built-in sample outputs.
+- **Columns & Types:** Reorder columns, bulk header formatting (`Trim`, `snake_case`, `Title Case`), include/exclude toggles, type overrides (preserving leading-zero IDs), and live column profiling (missing %, unique count, min/max/mean/median, top samples).
+- **Clean & Transform:** Non-destructive rules for find & replace, regex drop/keep filters, deduplication, column splitting, and merging two columns with live before/after counts.
+- **Workbook & Presets:** Sheet ordering, combine-all-files (`_source_file`), frozen header row, AutoFilter, zebra striping, auto-fit widths, four header themes, optional `Summary` stats sheet, reusable syncable presets (JSON import/export), and local metadata-only export history.
+- **Quick edits & exports:** Sortable, filterable, paginated preview with inline cell editing and one-click `.xlsx`, `.csv`, `.tsv`, `.json`, or Copy TSV.
 
 ## Verification
 

@@ -31,14 +31,90 @@ export interface ParseOptions {
   skipRepeatedHeaders: boolean;
 }
 
+export interface TransformPipeline {
+  dedupeMode: 'none' | 'all' | 'column';
+  dedupeCol: number;
+  dropPattern: string;
+  dropUseRegex: boolean;
+  keepPattern: string;
+  keepUseRegex: boolean;
+  findText: string;
+  replaceText: string;
+  findCol: number; // -1 = all columns
+  findUseRegex: boolean;
+  splitCol: number; // -1 = disabled
+  splitDelim: string;
+  splitKeepOriginal: boolean;
+  mergeColA: number; // -1 = disabled
+  mergeColB: number; // -1 = disabled
+  mergeSep: string;
+  mergeNewName: string;
+}
+
+export const DEFAULT_TRANSFORMS: TransformPipeline = {
+  dedupeMode: 'none',
+  dedupeCol: 0,
+  dropPattern: '',
+  dropUseRegex: false,
+  keepPattern: '',
+  keepUseRegex: false,
+  findText: '',
+  replaceText: '',
+  findCol: -1,
+  findUseRegex: false,
+  splitCol: -1,
+  splitDelim: ':',
+  splitKeepOriginal: true,
+  mergeColA: -1,
+  mergeColB: -1,
+  mergeSep: ' ',
+  mergeNewName: '',
+};
+
+export interface TransformResult {
+  sheet: ParsedSheetData;
+  sourceRowIndices: number[];
+  origRowCount: number;
+  origColCount: number;
+  removedByDrop: number;
+  removedByKeep: number;
+  removedByDedupe: number;
+  replacedCells: number;
+  splitAdded: number;
+  mergeAdded: number;
+  derivedColFlags: boolean[];
+  error: string | null;
+}
+
+export interface ColumnProfile {
+  name: string;
+  index: number;
+  type: Exclude<ColumnType, 'auto'>;
+  totalRows: number;
+  nonEmptyCount: number;
+  missingCount: number;
+  missingPct: number;
+  uniqueCount: number;
+  leadingZeroCount: number;
+  min?: number;
+  max?: number;
+  mean?: number;
+  median?: number;
+  topSamples: Array<{ value: string; count: number }>;
+}
+
 export interface ConvertPreset {
   id: string;
   name: string;
   options: ParseOptions;
   freezeHeader: boolean;
   autoFilter: boolean;
+  zebraStriping?: boolean;
+  autoFitWidths?: boolean;
   includeSummary: boolean;
   headerTheme: 'cobalt' | 'slate' | 'emerald' | 'minimal';
+  combineIntoOneSheet?: boolean;
+  transforms?: TransformPipeline;
 }
 
 export interface ParsedSheetData {
@@ -422,6 +498,306 @@ export function parseTextToSheet(
   };
 }
 
+export function applyHeaderTransform(header: string, mode: 'trim' | 'snake' | 'title'): string {
+  const trimmed = header.trim().replace(/\s+/g, ' ');
+  if (mode === 'trim') return trimmed;
+  if (mode === 'snake') {
+    return trimmed
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/[^A-Za-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .toLowerCase() || 'column';
+  }
+  return trimmed
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function buildMatcher(pattern: string, useRegex: boolean): { test: (s: string) => boolean; error: string | null } {
+  if (!pattern) return { test: () => false, error: null };
+  if (useRegex) {
+    try {
+      const re = new RegExp(pattern, 'i');
+      return { test: (s) => re.test(s), error: null };
+    } catch (err) {
+      return { test: () => false, error: err instanceof Error ? err.message : 'Invalid regex pattern.' };
+    }
+  }
+  const needle = pattern.toLowerCase();
+  return { test: (s) => s.toLowerCase().includes(needle), error: null };
+}
+
+export function hasActiveTransforms(pipeline: TransformPipeline): boolean {
+  return Boolean(
+    pipeline.dedupeMode !== 'none'
+    || pipeline.dropPattern.trim()
+    || pipeline.keepPattern.trim()
+    || pipeline.findText.length > 0
+    || pipeline.splitCol >= 0
+    || (pipeline.mergeColA >= 0 && pipeline.mergeColB >= 0),
+  );
+}
+
+export function applyTransforms(sheet: ParsedSheetData, pipeline: TransformPipeline): TransformResult {
+  let headers = [...sheet.headers];
+  let columnTypes = [...sheet.columnTypes];
+  let includedColumns = [...sheet.includedColumns];
+  let derivedColFlags = headers.map(() => false);
+  let rows = sheet.rows.map((r) => [...r]);
+  let sourceRowIndices = sheet.rows.map((_, i) => i);
+
+  const origRowCount = rows.length;
+  const origColCount = headers.length;
+  let removedByDrop = 0;
+  let removedByKeep = 0;
+  let removedByDedupe = 0;
+  let replacedCells = 0;
+  let splitAdded = 0;
+  let mergeAdded = 0;
+  let error: string | null = null;
+
+  // 1. Find & replace
+  if (pipeline.findText.length > 0) {
+    let re: RegExp | null = null;
+    if (pipeline.findUseRegex) {
+      try {
+        re = new RegExp(pipeline.findText, 'g');
+      } catch (err) {
+        error = `Find regex error: ${err instanceof Error ? err.message : 'Invalid regex'}`;
+      }
+    }
+    if (!error) {
+      rows = rows.map((row) =>
+        row.map((cell, cIdx) => {
+          if (pipeline.findCol >= 0 && cIdx !== pipeline.findCol) return cell;
+          const next = re
+            ? cell.replace(re, pipeline.replaceText)
+            : cell.split(pipeline.findText).join(pipeline.replaceText);
+          if (next !== cell) replacedCells += 1;
+          return next;
+        }),
+      );
+    }
+  }
+
+  // 2. Drop matching rows
+  if (pipeline.dropPattern.trim()) {
+    const matcher = buildMatcher(pipeline.dropPattern.trim(), pipeline.dropUseRegex);
+    if (matcher.error) {
+      error = error ?? `Drop regex error: ${matcher.error}`;
+    } else {
+      const keptRows: string[][] = [];
+      const keptIdx: number[] = [];
+      rows.forEach((row, i) => {
+        if (matcher.test(row.join('\t'))) {
+          removedByDrop += 1;
+        } else {
+          keptRows.push(row);
+          keptIdx.push(sourceRowIndices[i]);
+        }
+      });
+      rows = keptRows;
+      sourceRowIndices = keptIdx;
+    }
+  }
+
+  // 3. Keep matching rows
+  if (pipeline.keepPattern.trim()) {
+    const matcher = buildMatcher(pipeline.keepPattern.trim(), pipeline.keepUseRegex);
+    if (matcher.error) {
+      error = error ?? `Keep regex error: ${matcher.error}`;
+    } else {
+      const keptRows: string[][] = [];
+      const keptIdx: number[] = [];
+      rows.forEach((row, i) => {
+        if (matcher.test(row.join('\t'))) {
+          keptRows.push(row);
+          keptIdx.push(sourceRowIndices[i]);
+        } else {
+          removedByKeep += 1;
+        }
+      });
+      rows = keptRows;
+      sourceRowIndices = keptIdx;
+    }
+  }
+
+  // 4. Deduplicate rows
+  if (pipeline.dedupeMode !== 'none') {
+    const seen = new Set<string>();
+    const keptRows: string[][] = [];
+    const keptIdx: number[] = [];
+    const colIdx = pipeline.dedupeCol >= 0 && pipeline.dedupeCol < headers.length ? pipeline.dedupeCol : 0;
+    rows.forEach((row, i) => {
+      const key = pipeline.dedupeMode === 'column'
+        ? (row[colIdx] ?? '').trim().toLowerCase()
+        : row.map((c) => c.trim().toLowerCase()).join('\u0000');
+      if (seen.has(key)) {
+        removedByDedupe += 1;
+      } else {
+        seen.add(key);
+        keptRows.push(row);
+        keptIdx.push(sourceRowIndices[i]);
+      }
+    });
+    rows = keptRows;
+    sourceRowIndices = keptIdx;
+  }
+
+  // 5. Split column by delimiter
+  if (
+    pipeline.splitCol >= 0
+    && pipeline.splitCol < headers.length
+    && pipeline.splitDelim.length > 0
+  ) {
+    const colIdx = pipeline.splitCol;
+    const delim = pipeline.splitDelim;
+    const partsPerRow = rows.map((r) => (r[colIdx] ?? '').split(delim).map((p) => p.trim()));
+    const maxParts = Math.min(8, Math.max(2, ...partsPerRow.map((p) => p.length)));
+    const baseName = headers[colIdx] || `Column ${colIdx + 1}`;
+    const newHeaders = Array.from({ length: maxParts }, (_, k) => `${baseName}_${k + 1}`);
+    const newTypes: ColumnType[] = newHeaders.map((_, k) =>
+      inferColumnType(partsPerRow.map((p) => p[k] ?? '')),
+    );
+    const newInc = newHeaders.map(() => true);
+    const newDerived = newHeaders.map(() => true);
+
+    if (pipeline.splitKeepOriginal) {
+      headers = [...headers, ...newHeaders];
+      columnTypes = [...columnTypes, ...newTypes];
+      includedColumns = [...includedColumns, ...newInc];
+      derivedColFlags = [...derivedColFlags, ...newDerived];
+      rows = rows.map((r, i) => [
+        ...r,
+        ...Array.from({ length: maxParts }, (_, k) => partsPerRow[i][k] ?? ''),
+      ]);
+      splitAdded = maxParts;
+    } else {
+      headers = [...headers.slice(0, colIdx), ...newHeaders, ...headers.slice(colIdx + 1)];
+      columnTypes = [...columnTypes.slice(0, colIdx), ...newTypes, ...columnTypes.slice(colIdx + 1)];
+      includedColumns = [...includedColumns.slice(0, colIdx), ...newInc, ...includedColumns.slice(colIdx + 1)];
+      derivedColFlags = [...derivedColFlags.slice(0, colIdx), ...newDerived, ...derivedColFlags.slice(colIdx + 1)];
+      rows = rows.map((r, i) => [
+        ...r.slice(0, colIdx),
+        ...Array.from({ length: maxParts }, (_, k) => partsPerRow[i][k] ?? ''),
+        ...r.slice(colIdx + 1),
+      ]);
+      splitAdded = maxParts - 1;
+    }
+  }
+
+  // 6. Merge two columns
+  if (
+    pipeline.mergeColA >= 0
+    && pipeline.mergeColB >= 0
+    && pipeline.mergeColA < headers.length
+    && pipeline.mergeColB < headers.length
+  ) {
+    const a = pipeline.mergeColA;
+    const b = pipeline.mergeColB;
+    const sep = pipeline.mergeSep;
+    const name = pipeline.mergeNewName.trim() || `${headers[a]}_${headers[b]}`;
+    const mergedVals = rows.map((r) => {
+      const va = (r[a] ?? '').trim();
+      const vb = (r[b] ?? '').trim();
+      if (!va && !vb) return '';
+      if (!va) return vb;
+      if (!vb) return va;
+      return `${va}${sep}${vb}`;
+    });
+    headers = [...headers, name];
+    columnTypes = [...columnTypes, inferColumnType(mergedVals)];
+    includedColumns = [...includedColumns, true];
+    derivedColFlags = [...derivedColFlags, true];
+    rows = rows.map((r, i) => [...r, mergedVals[i]]);
+    mergeAdded = 1;
+  }
+
+  return {
+    sheet: {
+      ...sheet,
+      headers,
+      columnTypes,
+      includedColumns,
+      rows,
+    },
+    sourceRowIndices,
+    origRowCount,
+    origColCount,
+    removedByDrop,
+    removedByKeep,
+    removedByDedupe,
+    replacedCells,
+    splitAdded,
+    mergeAdded,
+    derivedColFlags,
+    error,
+  };
+}
+
+function calcMedian(sorted: number[]): number {
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+export function profileColumn(name: string, index: number, values: string[], declaredType: ColumnType): ColumnProfile {
+  const resolvedType: Exclude<ColumnType, 'auto'> = declaredType === 'auto' ? inferColumnType(values) : declaredType;
+  const totalRows = values.length;
+  const trimmed = values.map((v) => v.trim());
+  const nonEmpty = trimmed.filter(Boolean);
+  const missingCount = totalRows - nonEmpty.length;
+  const missingPct = totalRows > 0 ? (missingCount / totalRows) * 100 : 0;
+
+  const freq = new Map<string, number>();
+  let leadingZeroCount = 0;
+  for (const v of nonEmpty) {
+    freq.set(v, (freq.get(v) ?? 0) + 1);
+    if (/^0\d+$/.test(v) && v.length > 1) leadingZeroCount += 1;
+  }
+  const uniqueCount = freq.size;
+  const topSamples = [...freq.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([value, count]) => ({ value, count }));
+
+  const profile: ColumnProfile = {
+    name,
+    index,
+    type: resolvedType,
+    totalRows,
+    nonEmptyCount: nonEmpty.length,
+    missingCount,
+    missingPct,
+    uniqueCount,
+    leadingZeroCount,
+    topSamples,
+  };
+
+  if (
+    resolvedType === 'integer'
+    || resolvedType === 'decimal'
+    || resolvedType === 'scientific'
+    || resolvedType === 'currency'
+    || resolvedType === 'percent'
+  ) {
+    const nums = nonEmpty
+      .map((v) => coerceCellValue(v, resolvedType))
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (nums.length > 0) {
+      profile.min = nums[0];
+      profile.max = nums[nums.length - 1];
+      profile.mean = nums.reduce((s, n) => s + n, 0) / nums.length;
+      profile.median = calcMedian(nums);
+    }
+  }
+
+  return profile;
+}
+
 export function serializeDelimited(sheet: ParsedSheetData, delimiter: ',' | '\t'): string {
   const idxs = sheet.includedColumns.map((inc, i) => (inc ? i : -1)).filter((i) => i >= 0);
   const esc = (v: string) => {
@@ -433,6 +809,19 @@ export function serializeDelimited(sheet: ParsedSheetData, delimiter: ',' | '\t'
   return [headerLine, ...dataLines].join('\n');
 }
 
+export function serializeJson(sheet: ParsedSheetData): string {
+  const idxs = sheet.includedColumns.map((inc, i) => (inc ? i : -1)).filter((i) => i >= 0);
+  const objects = sheet.rows.map((r) => {
+    const obj: Record<string, unknown> = {};
+    for (const i of idxs) {
+      const val = coerceCellValue(r[i] ?? '', sheet.columnTypes[i] ?? 'text');
+      obj[sheet.headers[i]] = val instanceof Date ? val.toISOString().slice(0, 10) : val;
+    }
+    return obj;
+  });
+  return JSON.stringify(objects, null, 2);
+}
+
 export const SAMPLE_OUTPUTS = {
   hpc: {
     name: 'slurm_results.txt',
@@ -442,6 +831,7 @@ export const SAMPLE_OUTPUTS = {
       '4829101     train_baseline   COMPLETED  00:14:22    18.4G      0:0',
       '4829102     eval_holdout     COMPLETED  00:06:08    9.1G       0:0',
       '4829103     ablation_v2      FAILED     00:02:19    4.2G       1:0',
+      '4829104     ablation_v3      COMPLETED  00:18:45    21.7G      0:0',
       '4829104     ablation_v3      COMPLETED  00:18:45    21.7G      0:0',
     ].join('\n'),
   },
@@ -472,6 +862,15 @@ export const SAMPLE_OUTPUTS = {
       'Date: 2026-12-22',
       'Items: 6',
       'Total: $29.50',
+    ].join('\n'),
+  },
+  jsonl: {
+    name: 'pipeline_events.jsonl',
+    text: [
+      '{"ts":"2026-12-24","stage":"align","sample_id":"00142","status":"ok","metrics":{"reads":14200,"q30":0.94}}',
+      '{"ts":"2026-12-24","stage":"call","sample_id":"00142","status":"ok","metrics":{"reads":14180,"q30":0.93}}',
+      '{"ts":"2026-12-24","stage":"align","sample_id":"00208","status":"warn","metrics":{"reads":9820,"q30":0.81}}',
+      '{"ts":"2026-12-25","stage":"summary","sample_id":"00208","status":"ok","metrics":{"reads":9820,"q30":0.89}}',
     ].join('\n'),
   },
 };

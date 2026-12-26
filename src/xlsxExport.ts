@@ -6,6 +6,8 @@ export interface ExportWorkbookOptions {
   combineIntoOneSheet: boolean;
   freezeHeader: boolean;
   autoFilter: boolean;
+  zebraStriping?: boolean;
+  autoFitWidths?: boolean;
   includeSummary: boolean;
   headerTheme: 'cobalt' | 'slate' | 'emerald' | 'minimal';
 }
@@ -50,6 +52,9 @@ function styleWorksheet(
   opts: ExportWorkbookOptions,
 ) {
   const headerColors = THEME_HEX[opts.headerTheme];
+  const zebraEnabled = opts.zebraStriping ?? true;
+  const autoFit = opts.autoFitWidths ?? true;
+
   const headerRow = ws.addRow(headers);
   headerRow.height = 24;
   headerRow.eachCell((cell) => {
@@ -61,12 +66,12 @@ function styleWorksheet(
     };
   });
 
-  const colWidths = headers.map((h) => Math.max(10, Math.min(48, h.length + 4)));
+  const colWidths = headers.map((h) => Math.max(12, Math.min(48, h.length + 4)));
 
   rows.forEach((rawRow, rIdx) => {
     const typedValues = headers.map((_, cIdx) => coerceCellValue(rawRow[cIdx] ?? '', types[cIdx] ?? 'text'));
     const row = ws.addRow(typedValues);
-    const zebra = rIdx % 2 === 1;
+    const zebra = zebraEnabled && rIdx % 2 === 1;
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
       const colIdx = colNumber - 1;
       const fmt = numFmtForType(types[colIdx] ?? 'text');
@@ -76,15 +81,17 @@ function styleWorksheet(
       if (zebra) {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF7F7F5' } };
       }
-      const len = String(rawRow[colIdx] ?? '').length;
-      if (len + 3 > colWidths[colIdx]) {
-        colWidths[colIdx] = Math.min(54, len + 3);
+      if (autoFit) {
+        const len = String(rawRow[colIdx] ?? '').length;
+        if (len + 3 > colWidths[colIdx]) {
+          colWidths[colIdx] = Math.min(54, len + 3);
+        }
       }
     });
   });
 
   colWidths.forEach((w, i) => {
-    ws.getColumn(i + 1).width = w;
+    ws.getColumn(i + 1).width = autoFit ? w : 16;
   });
 
   if (opts.freezeHeader) {
