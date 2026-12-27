@@ -119,7 +119,7 @@ export function TableArea({ only, onOnly, mode, onMode, line, onLine, findBox }:
             <CellBar
               key={`${spot!.id} ${spot!.key}`} text={table.rows[place][column.at]} where={`${column.name}, row ${number(place + 1)}`} shown={show(table.rows[place][column.at], column.format, habits.blanks)} kind={column.format.kind}
               line={typeof spot!.id === 'number' ? read.lines[spot!.id] : undefined} typed={changed.has(cellKey(spot!.id, spot!.key))}
-              onEdit={() => grid.current?.edit()} onBack={() => { changeFile('Put a cell back', (one) => withoutCell(one, cellKey(spot!.id, spot!.key))); grid.current?.focus(); }}
+              onEdit={() => grid.current?.edit()} onCopy={() => { void navigator.clipboard?.writeText(table.rows[place][column.at]).then(() => toast('Copied cell value.')).catch(() => toast('The browser didn’t allow copying.')); }} onBack={() => { changeFile('Put a cell back', (one) => withoutCell(one, cellKey(spot!.id, spot!.key))); grid.current?.focus(); }}
               onLine={(next) => { onLine(next); onMode('text'); }} onClose={() => { setSpot(null); grid.current?.focus(); }}
               onRemove={() => {
                 const { id } = spot!;
@@ -140,8 +140,8 @@ export function TableArea({ only, onOnly, mode, onMode, line, onLine, findBox }:
 const MANY: Partial<Record<Kind, string>> = { number: 'numbers', money: 'amounts', percent: 'percents', date: 'dates', datetime: 'dates', time: 'times', truth: 'true and false', link: 'links' };
 
 /** Everything in the chosen cell, and what can be done with it. */
-function CellBar({ text, where, shown, kind, line, typed, onEdit, onBack, onLine, onRemove, onClose }: {
-  text: string; where: string; shown: { text: string; odd: boolean }; kind: Kind; line?: number; typed: boolean; onEdit: () => void; onBack: () => void; onLine: (line: number) => void; onRemove: () => void; onClose: () => void;
+function CellBar({ text, where, shown, kind, line, typed, onCopy, onEdit, onBack, onLine, onRemove, onClose }: {
+  text: string; where: string; shown: { text: string; odd: boolean }; kind: Kind; line?: number; typed: boolean; onCopy: () => void; onEdit: () => void; onBack: () => void; onLine: (line: number) => void; onRemove: () => void; onClose: () => void;
 }) {
   return (
     <section className="cell-bar" aria-label="Chosen cell">
@@ -151,6 +151,7 @@ function CellBar({ text, where, shown, kind, line, typed, onEdit, onBack, onLine
         {shown.odd ? <small>This doesn’t fit a column of {MANY[kind]}, so it stays as text.</small> : shown.text !== text && text && <small>{shown.text ? `Goes in as ${shown.text}` : 'Counts as blank'}</small>}
       </div>
       <div className="cell-tools">
+        <button type="button" className="btn btn-small" onClick={onCopy}>Copy</button>
         <button type="button" className="btn btn-small" onClick={onEdit}>Edit</button>
         {typed && <button type="button" className="btn btn-small" onClick={onBack}>Put back</button>}
         {line !== undefined && <button type="button" className="btn btn-quiet btn-small" onClick={() => onLine(line)}>See line {number(line)}</button>}

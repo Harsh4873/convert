@@ -119,7 +119,7 @@ export interface FileItem extends Setup {
   cells?: string[][];
 }
 
-export type OutputType = 'xlsx' | 'csv' | 'tsv' | 'json' | 'md' | 'tex' | 'html';
+export type OutputType = 'xlsx' | 'csv' | 'tsv' | 'json' | 'sql' | 'md' | 'tex' | 'html';
 
 /** Everything open right now. Undo steps through these. */
 export interface Work {

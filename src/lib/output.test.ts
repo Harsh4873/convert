@@ -179,6 +179,15 @@ describe('text files', () => {
     expect(JSON.parse(write(sheet('a,b'), 'json'))).toEqual([{ 'Column 1': 'a', 'Column 2': 'b' }]);
   });
 
+  it('writes SQL INSERT statements with safe quoting and typed literals', () => {
+    const out = write(sheet("Name,Price,Paid,Note\nO'Brien,$12.50,true,ok\nAnn,NA,false,hi"), 'sql');
+    expect(out).toBe([
+      'INSERT INTO "data" ("name", "price", "paid", "note") VALUES (\'O\'\'Brien\', 12.5, TRUE, \'ok\');',
+      'INSERT INTO "data" ("name", "price", "paid", "note") VALUES (\'Ann\', NULL, FALSE, \'hi\');',
+      '',
+    ].join('\n'));
+  });
+
   it('writes tables for Markdown, papers and web pages', () => {
     expect(write(small, 'md')).toBe([
       '| Item      |     Price |       Sold | Note         |',

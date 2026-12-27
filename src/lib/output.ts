@@ -7,6 +7,7 @@ export const TYPES: Record<OutputType, { name: string; ending: string; mime: str
   csv: { name: 'CSV', ending: 'csv', mime: 'text/csv;charset=utf-8', about: 'Commas between cells' },
   tsv: { name: 'Tabs', ending: 'tsv', mime: 'text/tab-separated-values;charset=utf-8', about: 'Tabs between cells' },
   json: { name: 'JSON', ending: 'json', mime: 'application/json;charset=utf-8', about: 'A list of records' },
+  sql: { name: 'SQL', ending: 'sql', mime: 'application/sql;charset=utf-8', about: 'INSERT statements for a database table' },
   md: { name: 'Markdown', ending: 'md', mime: 'text/markdown;charset=utf-8', about: 'A table for notes and GitHub' },
   tex: { name: 'LaTeX', ending: 'tex', mime: 'application/x-tex;charset=utf-8', about: 'A table for a paper' },
   html: { name: 'Web page', ending: 'html', mime: 'text/html;charset=utf-8', about: 'A page with the table on it' },
@@ -49,6 +50,38 @@ function* json(sheet: Sheet): Generator<string> {
 }
 
 const widthOf = (text: string) => { let width = 0; for (const letter of text) width += letter.codePointAt(0)! > 0x2e7f ? 2 : 1; return width; };
+
+function sqlIdentifier(raw: string, fallback: string): string {
+  const cleaned = raw.trim().replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase();
+  if (!cleaned) return fallback;
+  return /^[0-9]/.test(cleaned) ? `t_${cleaned}` : cleaned;
+}
+
+function* sql(sheet: Sheet): Generator<string> {
+  const tableName = sqlIdentifier(sheet.name, 'data');
+  const used = new Set<string>();
+  const cols = sheet.columns.map((column, index) => {
+    const base = sqlIdentifier(column.name, `col_${index + 1}`);
+    let name = base;
+    for (let n = 2; used.has(name); n += 1) name = `${base}_${n}`;
+    used.add(name);
+    return `"${name}"`;
+  });
+  const colList = cols.join(', ');
+  const literal = (raw: string, format: Format): string => {
+    const read = valueOf(raw, format, sheet.blanks);
+    if (read.type === 'blank') return 'NULL';
+    if (read.type === 'truth') return read.value ? 'TRUE' : 'FALSE';
+    if (read.type === 'number' && (format.kind === 'number' || format.kind === 'money' || format.kind === 'percent') && Number.isFinite(read.value)) {
+      return String(read.value);
+    }
+    const text = plainText(raw, format, sheet.blanks);
+    return `'${text.replace(/'/g, "''")}'`;
+  };
+  for (const row of sheet.rows) {
+    yield `INSERT INTO "${tableName}" (${colList}) VALUES (${sheet.at.map((at, column) => literal(row[at], sheet.columns[column].format)).join(', ')});\n`;
+  }
+}
 
 function* markdown(sheet: Sheet, cell: Writer): Generator<string> {
   const clean = (text: string) => text.replace(/\\(?=\|)/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\r?\n\s*/g, '<br>').trim();
@@ -99,6 +132,7 @@ export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, outp
     case 'csv': yield* separated(sheet, ',', cell); break;
     case 'tsv': yield* separated(sheet, '\t', cell); break;
     case 'json': yield* json(sheet); break;
+    case 'sql': yield* sql(sheet); break;
     case 'md': yield* markdown(sheet, shown); break;
     case 'tex': yield* latex(sheet, shown); break;
     default: yield* webPage(sheet, shown);

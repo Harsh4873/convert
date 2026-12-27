@@ -365,6 +365,13 @@ export function App() {
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event) => {
+    if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector('dialog[open]') && !isField(event.target) && file) {
+      event.preventDefault();
+      setMode('table');
+      if (narrow) move('table', null);
+      setTimeout(() => { findBox.current?.focus(); findBox.current?.select(); }, 0);
+      return;
+    }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || document.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
     if ((key === 'z' || key === 'y') && !isField(event.target)) {

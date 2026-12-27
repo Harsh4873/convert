@@ -1,9 +1,9 @@
 import { ArrowDown, ArrowUp, Copy, Download as DownloadIcon } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../context';
 import { baseName, chosenFiles, peek, sheetsFor, usualName } from '../data/download';
 import { formatName, type Recent } from '../data/recent';
-import { TYPES } from '../lib/output';
+import { TYPES, writeText } from '../lib/output';
 import type { Output, OutputType } from '../types';
 import { CheckField, Choice, SelectField, TextField } from '../ui/fields';
 import { Section, count } from '../ui/parts';
@@ -14,7 +14,8 @@ const day = (time: number) => new Date(time).toLocaleDateString('en-US', { month
 export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, onAgain, onClear }: {
   name: string; onName: (name: string) => void; busy: boolean; onDownload: () => void; onCopy: () => void; recent: readonly Recent[]; onAgain: (item: Recent) => void; onClear: () => void;
 }) {
-  const { work, file, doneOf, setOutput, changeOne, moveFile } = useApp();
+  const { work, file, doneOf, setOutput, changeOne, moveFile, toast } = useApp();
+  const [copiedText, setCopiedText] = useState(false);
   const { output, files } = work;
   const excel = output.type === 'xlsx';
   const chosen = chosenFiles(work, file.id);
@@ -44,6 +45,24 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
         <div className="buttons">
           <button type="button" className="btn btn-primary" disabled={busy || columns === 0} onClick={onDownload}><DownloadIcon size={18} aria-hidden="true" />{busy ? 'Working' : 'Download'}</button>
           <button type="button" className="btn" disabled={columns === 0} onClick={onCopy}><Copy size={18} aria-hidden="true" />Copy table</button>
+          {!excel && sheets[0] && sheets[0].rows.length <= 5000 && (
+            <button
+              type="button" className="btn" disabled={columns === 0}
+              onClick={async () => {
+                try {
+                  const full = [...writeText(sheets[0], output.type as Exclude<OutputType, 'xlsx'>, output)].join('');
+                  await navigator.clipboard.writeText(full);
+                  setCopiedText(true);
+                  setTimeout(() => setCopiedText(false), 1800);
+                  toast(`Copied ${TYPES[output.type].name} text.`);
+                } catch {
+                  toast('The browser didn’t allow copying. Try Download instead.');
+                }
+              }}
+            >
+              <Copy size={18} aria-hidden="true" />{copiedText ? 'Copied' : `Copy .${TYPES[output.type].ending}`}
+            </button>
+          )}
         </div>
       </Section>
 
@@ -58,7 +77,9 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
         </Section>
       ) : (
         <Section title="In the file">
-          {output.type === 'json' ? <p className="section-note">Numbers stay numbers, dates are written like 2026-12-25 and blank cells are null.</p> : (
+          {output.type === 'json' ? <p className="section-note">Numbers stay numbers, dates are written like 2026-12-25 and blank cells are null.</p>
+            : output.type === 'sql' ? <p className="section-note">Numbers and true/false stay unquoted, blanks become NULL, and apostrophes are doubled safely.</p>
+              : (
             <CheckField
               label="Write numbers and dates plainly" checked={output.plain} onChange={(plain) => setOutput({ plain })}
               hint={output.type === 'csv' || output.type === 'tsv' ? '1234.5 and 2026-12-25, which other programs read more easily. Otherwise cells stay the way they were written.' : '1234.5 and 2026-12-25 instead of $1,234.50 and Dec 25, 2026.'}
