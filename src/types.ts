@@ -130,7 +130,7 @@ export interface Work {
 /** How the download looks. */
 export interface Output {
   type: OutputType;
-  which: 'each' | 'stacked' | 'one';
+  which: 'each' | 'stacked' | 'one' | 'zip';
   color: 'green' | 'blue' | 'gray' | 'none';
   freeze: boolean;
   filter: boolean;
@@ -139,4 +139,6 @@ export interface Output {
   about: boolean;
   /** For text files: rewrite numbers and dates as 1234.5 and 2026-12-25. */
   plain: boolean;
+  /** For SQL downloads: include a CREATE TABLE statement before the INSERT rows. */
+  sqlSchema?: boolean;
 }

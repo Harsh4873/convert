@@ -1,6 +1,6 @@
 import type { FileItem, Output, Work } from '../types';
 
-export const START_OUTPUT: Output = { type: 'xlsx', which: 'each', color: 'green', freeze: true, filter: true, stripes: false, totals: false, about: false, plain: false };
+export const START_OUTPUT: Output = { type: 'xlsx', which: 'each', color: 'green', freeze: true, filter: true, stripes: false, totals: false, about: false, plain: false, sqlSchema: false };
 
 export interface DeskState {
   work: Work;

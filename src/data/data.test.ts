@@ -207,6 +207,8 @@ describe('settings and past downloads', () => {
     expect(readSettings(null)).toEqual({ keep: true, output: START_OUTPUT });
     const storage = memory({ 'harsh-convert-settings-v1': '{"keep":false,"output":{"type":"zip","color":"gray","totals":"yes"}}' });
     expect(readSettings(storage)).toEqual({ keep: false, output: { ...START_OUTPUT, color: 'gray' } });
+    saveSettings(storage, { keep: true, output: { ...START_OUTPUT, type: 'sql', sqlSchema: true } });
+    expect(readSettings(storage).output).toMatchObject({ type: 'sql', sqlSchema: true });
     saveSettings(storage, { keep: true, output: { ...START_OUTPUT, type: 'csv' } });
     expect(readSettings(storage).output.type).toBe('csv');
   });
@@ -235,6 +237,12 @@ describe('downloads', () => {
     expect(sheets.map((sheet) => sheet.name)).toEqual(['All files', 'About the columns']);
     expect(sheets[0].cells[3]).toEqual(['south.csv', 'C', '$3.25']);
     expect(usualName({ files, output: { ...START_OUTPUT, which: 'one' } }, 'south.csv')).toBe('south');
+    const zipped = await buildDownload({ files, output: { ...START_OUTPUT, which: 'zip', about: true } }, null, done(files), 'Books');
+    expect(zipped).toMatchObject({ name: 'Books.zip', sheets: 2, rows: 3, columns: 2 });
+    const unpacked = unzip(await zipped.blob.arrayBuffer());
+    expect(unpacked.names).toEqual(['north.xlsx', 'south.xlsx']);
+    const northBytes = (await unpacked.read('north.xlsx'))!;
+    expect((await readXlsx(northBytes.slice().buffer)).map((sheet) => sheet.name)).toEqual(['north', 'About the columns']);
   });
 
   it('packs several text files into a zip, and marks a CSV that Excel would misread', async () => {

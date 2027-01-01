@@ -57,7 +57,29 @@ function sqlIdentifier(raw: string, fallback: string): string {
   return /^[0-9]/.test(cleaned) ? `t_${cleaned}` : cleaned;
 }
 
-function* sql(sheet: Sheet): Generator<string> {
+function sqlType(sheet: Sheet, index: number): string {
+  const format = sheet.columns[index].format;
+  const at = sheet.at[index];
+  if (format.kind === 'truth') return 'BOOLEAN';
+  if (format.kind === 'date') return 'DATE';
+  if (format.kind === 'datetime') return 'TIMESTAMP';
+  if (format.kind === 'money' || format.kind === 'percent') return 'REAL';
+  if (format.kind === 'number') {
+    let sawNumber = false;
+    let allInt = !format.power;
+    for (const row of sheet.rows) {
+      const read = valueOf(row[at], format, sheet.blanks);
+      if (read.type === 'number' && Number.isFinite(read.value)) {
+        sawNumber = true;
+        if (!Number.isSafeInteger(read.value)) { allInt = false; break; }
+      }
+    }
+    return sawNumber && allInt ? 'INTEGER' : 'REAL';
+  }
+  return 'TEXT';
+}
+
+function* sql(sheet: Sheet, includeSchema = false): Generator<string> {
   const tableName = sqlIdentifier(sheet.name, 'data');
   const used = new Set<string>();
   const cols = sheet.columns.map((column, index) => {
@@ -67,6 +89,10 @@ function* sql(sheet: Sheet): Generator<string> {
     used.add(name);
     return `"${name}"`;
   });
+  if (includeSchema) {
+    const defs = cols.map((name, index) => `  ${name} ${sqlType(sheet, index)}`).join(',\n');
+    yield `CREATE TABLE "${tableName}" (\n${defs}\n);\n\n`;
+  }
   const colList = cols.join(', ');
   const literal = (raw: string, format: Format): string => {
     const read = valueOf(raw, format, sheet.blanks);
@@ -124,7 +150,7 @@ function* webPage(sheet: Sheet, cell: Writer): Generator<string> {
 }
 
 /** Write a table as text, a piece at a time. */
-export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, output: Pick<Output, 'plain'>): Generator<string> {
+export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, output: Pick<Output, 'plain' | 'sqlSchema'>): Generator<string> {
   const formats = sheet.columns.map((column) => column.format);
   const cell: Writer = output.plain ? (raw, column) => plainText(raw, formats[column], sheet.blanks) : (raw) => raw;
   const shown: Writer = output.plain ? cell : (raw, column) => show(raw, formats[column], sheet.blanks).text;
@@ -132,7 +158,7 @@ export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, outp
     case 'csv': yield* separated(sheet, ',', cell); break;
     case 'tsv': yield* separated(sheet, '\t', cell); break;
     case 'json': yield* json(sheet); break;
-    case 'sql': yield* sql(sheet); break;
+    case 'sql': yield* sql(sheet, output.sqlSchema); break;
     case 'md': yield* markdown(sheet, shown); break;
     case 'tex': yield* latex(sheet, shown); break;
     default: yield* webPage(sheet, shown);

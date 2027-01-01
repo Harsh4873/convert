@@ -3,7 +3,7 @@ import type { Done } from '../lib/engine';
 import { TYPES, writeText } from '../lib/output';
 import { aboutSheet, sheetOf, stackSheets, type Sheet } from '../lib/sheets';
 import { writeXlsx } from '../lib/xlsx-write';
-import { zip } from '../lib/zip';
+import { zip, type ZipFile } from '../lib/zip';
 
 export interface Built {
   blob: Blob;
@@ -49,6 +49,24 @@ export async function buildDownload(work: Work, current: string | null, done: (f
   const name = base.toLowerCase().endsWith(`.${ending}`) ? base : `${base}.${ending}`;
   const totals = { rows: sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0), columns: Math.max(0, ...sheets.map((sheet) => sheet.columns.length)), sheets: sheets.length };
   if (output.type === 'xlsx') {
+    if (output.which === 'zip' && sheets.length > 1) {
+      const used = new Set<string>();
+      const notes: string[] = [];
+      const packed: ZipFile[] = [];
+      for (let index = 0; index < sheets.length; index += 1) {
+        const sheet = sheets[index];
+        const file = files[index];
+        const all = output.about && file ? [sheet, aboutSheet([{ name: file.name, view: done(file).view }])] : [sheet];
+        const built = await writeXlsx(all, output);
+        notes.push(...built.notes);
+        const wanted = safeName(sheet.name);
+        let own = wanted;
+        for (let number = 2; used.has(own.toLowerCase()); number += 1) own = `${wanted} ${number}`;
+        used.add(own.toLowerCase());
+        packed.push({ name: `${own}.xlsx`, parts: new Uint8Array(await built.blob.arrayBuffer()) });
+      }
+      return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(/\.xlsx$/i, '')}.zip`, notes, ...totals };
+    }
     const all = output.about ? [...sheets, aboutSheet(files.map((file) => ({ name: file.name, view: done(file).view })))] : sheets;
     const { blob, notes } = await writeXlsx(all, output);
     return { blob, name, notes, ...totals };

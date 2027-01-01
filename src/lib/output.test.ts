@@ -186,6 +186,8 @@ describe('text files', () => {
       'INSERT INTO "data" ("name", "price", "paid", "note") VALUES (\'Ann\', NULL, FALSE, \'hi\');',
       '',
     ].join('\n'));
+    const withSchema = [...writeText(sheet('Count,Price,Paid,Day,Name\n3,$4.50,true,2026-12-25,Ann'), 'sql', { plain: false, sqlSchema: true })].join('');
+    expect(withSchema).toContain('CREATE TABLE "data" (\n  "count" INTEGER,\n  "price" REAL,\n  "paid" BOOLEAN,\n  "day" DATE,\n  "name" TEXT\n);\n\nINSERT INTO "data"');
   });
 
   it('writes tables for Markdown, papers and web pages', () => {

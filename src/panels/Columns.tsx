@@ -1,4 +1,4 @@
-import { GripVertical } from 'lucide-react';
+import { Copy, GripVertical } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useApp } from '../context';
 import { statsOf, type ViewColumn } from '../lib/columns';
@@ -122,7 +122,7 @@ const ACTIONS: ReadonlyArray<readonly [StepType, string, 'any' | 'text']> = [
 
 function OneColumn({ column }: { column: ViewColumn }) {
   const app = useApp();
-  const { work, done, go, changeFile, addStep, showRows } = app;
+  const { work, done, go, changeFile, addStep, showRows, toast } = app;
   const { view } = done;
   const { format, setup, key, at } = column;
   const stats = useMemo(() => statsOf(view, column), [view, column]);
@@ -138,6 +138,16 @@ function OneColumn({ column }: { column: ViewColumn }) {
   const slashes = isDate && rows.some((row) => readDate(row[at])?.order || readDate(row[at])?.unclear);
   const start = KIND_NAMES[column.found.format.kind];
   const plain = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+  const copyColumn = async (unique: boolean) => {
+    const raw = rows.map((row) => show(row[at], format, view.habits.blanks).text);
+    const list = unique ? [...new Set(raw.filter((value) => value.length > 0))] : raw;
+    try {
+      await navigator.clipboard.writeText(list.join('\n'));
+      toast(`Copied ${count(list.length, unique ? 'unique value' : 'value')}.`);
+    } catch {
+      toast('The browser didn’t allow copying.');
+    }
+  };
 
   return (
     <>
@@ -205,6 +215,10 @@ function OneColumn({ column }: { column: ViewColumn }) {
             <button type="button" className="link" onClick={() => showRows(stats.odd.map((cell) => cell.id), `${column.name} doesn’t fit`)}>{stats.odd.length === 1 ? 'Show it' : 'Show them'}</button>
           </p>
         )}
+        <div className="buttons">
+          <button type="button" className="btn btn-small" onClick={() => { void copyColumn(false); }}><Copy size={15} aria-hidden="true" />Copy values</button>
+          <button type="button" className="btn btn-small" onClick={() => { void copyColumn(true); }}><Copy size={15} aria-hidden="true" />Copy unique</button>
+        </div>
       </Section>
 
       {stats.common.length > 0 && (

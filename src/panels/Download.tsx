@@ -23,7 +23,7 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
   const rows = sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
   const columns = Math.max(0, ...sheets.map((sheet) => sheet.columns.length));
   const preview = useMemo(() => (sheets[0] && !excel ? peek(sheets[0], work) : ''), [sheets, work, excel]);
-  const zipped = !excel && sheets.length > 1;
+  const zipped = (!excel || output.which === 'zip') && sheets.length > 1;
   const stacked = output.which === 'stacked' && files.length > 1;
   const named = excel && !stacked;
 
@@ -36,6 +36,7 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
         {files.length > 1 && (
           <SelectField label="Open files" value={output.which} onChange={(which) => setOutput({ which: which as Output['which'] })} hint={output.which === 'stacked' ? 'Columns with the same name line up, and a first column says which file each row came from.' : undefined}>
             <option value="each">{excel ? 'A sheet for each file' : 'Each on its own, in a zip'}</option>
+            {excel && <option value="zip">A workbook for each, in a zip</option>}
             <option value="stacked">All together in one table</option>
             <option value="one">Only {file.name}</option>
           </SelectField>
@@ -78,7 +79,12 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
       ) : (
         <Section title="In the file">
           {output.type === 'json' ? <p className="section-note">Numbers stay numbers, dates are written like 2026-12-25 and blank cells are null.</p>
-            : output.type === 'sql' ? <p className="section-note">Numbers and true/false stay unquoted, blanks become NULL, and apostrophes are doubled safely.</p>
+            : output.type === 'sql' ? (
+              <>
+                <CheckField label="Include CREATE TABLE at the top" checked={Boolean(output.sqlSchema)} onChange={(sqlSchema) => setOutput({ sqlSchema })} />
+                <p className="section-note">Numbers and true/false stay unquoted, blanks become NULL, and apostrophes are doubled safely.</p>
+              </>
+            )
               : (
             <CheckField
               label="Write numbers and dates plainly" checked={output.plain} onChange={(plain) => setOutput({ plain })}

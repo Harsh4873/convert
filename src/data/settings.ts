@@ -15,11 +15,12 @@ const yes = (value: unknown, usual: boolean) => (typeof value === 'boolean' ? va
 export function readOutput(value: unknown): Output {
   const saved = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof Output, unknown>>;
   return {
-    type: oneOf(saved.type, ['xlsx', 'csv', 'tsv', 'json', 'md', 'tex', 'html'], START_OUTPUT.type),
-    which: oneOf(saved.which, ['each', 'stacked', 'one'], START_OUTPUT.which),
+    type: oneOf(saved.type, ['xlsx', 'csv', 'tsv', 'json', 'sql', 'md', 'tex', 'html'], START_OUTPUT.type),
+    which: oneOf(saved.which, ['each', 'stacked', 'one', 'zip'], START_OUTPUT.which),
     color: oneOf(saved.color, ['green', 'blue', 'gray', 'none'], START_OUTPUT.color),
     freeze: yes(saved.freeze, START_OUTPUT.freeze), filter: yes(saved.filter, START_OUTPUT.filter), stripes: yes(saved.stripes, START_OUTPUT.stripes),
     totals: yes(saved.totals, START_OUTPUT.totals), about: yes(saved.about, START_OUTPUT.about), plain: yes(saved.plain, START_OUTPUT.plain),
+    sqlSchema: yes(saved.sqlSchema, false),
   };
 }
 
