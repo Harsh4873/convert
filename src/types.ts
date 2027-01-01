@@ -87,7 +87,7 @@ export type Step = StepBase & (
   | { type: 'change'; columns: string[] | null; to: 'tidy' | 'upper' | 'lower' | 'title' | 'sentence' | 'common' }
   | { type: 'sort'; by: Array<{ column: string; down: boolean }> }
   | { type: 'math'; a: string; op: '+' | '-' | '*' | '/'; b: string; value: string; name: string }
-  | { type: 'match'; file: string; mine: string; theirs: string; bring: string[]; only: boolean }
+  | { type: 'match'; file: string; mine: string; theirs: string; bring: string[]; only: boolean; keepMode?: 'all' | 'matched' | 'unmatched' }
   | { type: 'group'; by: string[]; totals: Array<{ column: string; how: Total }> }
   | { type: 'stack'; columns: string[]; name: string; value: string }
   | { type: 'turn' }
@@ -141,4 +141,8 @@ export interface Output {
   plain: boolean;
   /** For SQL downloads: include a CREATE TABLE statement before the INSERT rows. */
   sqlSchema?: boolean;
+  /** Optional custom SQL table name. */
+  sqlTable?: string;
+  /** Optional column name to split downloads into one sheet/file per value. */
+  splitBy?: string;
 }

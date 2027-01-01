@@ -243,6 +243,9 @@ describe('downloads', () => {
     expect(unpacked.names).toEqual(['north.xlsx', 'south.xlsx']);
     const northBytes = (await unpacked.read('north.xlsx'))!;
     expect((await readXlsx(northBytes.slice().buffer)).map((sheet) => sheet.name)).toEqual(['north', 'About the columns']);
+    const split = await buildDownload({ files: [textFile('orders.csv', 'City,Total\nAustin,10\nBoston,20\nAustin,30')], output: { ...START_OUTPUT, which: 'one', splitBy: 'City' } }, 'orders.csv', done([textFile('orders.csv', 'City,Total\nAustin,10\nBoston,20\nAustin,30')]), 'orders.zip');
+    expect(split.sheets).toBe(2);
+    expect((await readXlsx(await split.blob.arrayBuffer())).map((sheet) => sheet.name)).toEqual(['Austin', 'Boston']);
   });
 
   it('packs several text files into a zip, and marks a CSV that Excel would misread', async () => {

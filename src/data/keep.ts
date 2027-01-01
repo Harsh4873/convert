@@ -7,7 +7,7 @@ const KEY = 'open';
 /** Past this, saving takes long enough to notice. */
 const LARGEST = 60_000_000;
 
-type Content = Pick<FileItem, 'text' | 'bytes' | 'cells'>;
+type Content = Pick<FileItem, 'text' | 'bytes' | 'cells'> & { encoding?: string | null };
 interface Saved { version: 1; files: Array<Omit<FileItem, keyof Content>>; output: Output; current: string | null }
 
 function open(): Promise<IDBDatabase> {
@@ -38,6 +38,8 @@ const sizeOf = (file: FileItem) => (file.text?.length ?? 0) + (file.bytes?.byteL
 
 export type Kept = 'yes' | 'large' | 'blocked';
 
+const storedEnc = new Map<string, string | null>();
+
 /** Keep what is open for the next visit, unless it is too large or the browser won't allow it. */
 export async function keepDesk(work: Work, current: string | null): Promise<Kept> {
   if (typeof indexedDB === 'undefined') return 'blocked';
@@ -51,12 +53,19 @@ export async function keepDesk(work: Work, current: string | null): Promise<Kept
     if (!fits || work.files.length === 0) {
       desk.clear();
       content.clear();
+      storedEnc.clear();
     } else {
-      // What is in a file never changes, so it is only written once.
       const there = new Set((await ask(content.getAllKeys())).map(String));
       const here = new Set(work.files.map((file) => file.id));
-      for (const key of there) if (!here.has(key)) content.delete(key);
-      for (const { id, text, bytes, cells } of work.files) if (!there.has(id)) content.put({ text, bytes, cells } satisfies Content, id);
+      for (const key of there) if (!here.has(key)) { content.delete(key); storedEnc.delete(key); }
+      for (const { id, text, bytes, cells, reading } of work.files) {
+        const enc = reading.encoding ?? null;
+        // Re-write content when a file is new or its chosen text encoding changed.
+        if (!there.has(id) || (storedEnc.has(id) && storedEnc.get(id) !== enc)) {
+          content.put({ text, bytes, cells, encoding: enc } satisfies Content, id);
+          storedEnc.set(id, enc);
+        }
+      }
       const saved: Saved = { version: 1, files: work.files.map(({ text: _text, bytes: _bytes, cells: _cells, ...rest }) => rest), output: work.output, current };
       desk.put(saved, KEY);
     }
@@ -81,7 +90,10 @@ export async function loadDesk(): Promise<{ work: Work; current: string | null }
     const files: FileItem[] = [];
     for (const file of saved.files) {
       const inside = await ask(content.get(file.id)) as Content | undefined;
-      if (inside && (typeof inside.text === 'string' || Array.isArray(inside.cells))) files.push({ ...file, ...(inside.text === undefined ? {} : { text: inside.text }), ...(inside.bytes ? { bytes: inside.bytes } : {}), ...(inside.cells ? { cells: inside.cells } : {}) });
+      if (inside && (typeof inside.text === 'string' || Array.isArray(inside.cells))) {
+        storedEnc.set(file.id, inside.encoding ?? file.reading?.encoding ?? null);
+        files.push({ ...file, ...(inside.text === undefined ? {} : { text: inside.text }), ...(inside.bytes ? { bytes: inside.bytes } : {}), ...(inside.cells ? { cells: inside.cells } : {}) });
+      }
     }
     return files.length > 0 ? { work: { files, output: saved.output }, current: saved.current } : null;
   } catch {

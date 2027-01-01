@@ -24,10 +24,13 @@ export function Clean({ checks, offer, onSave }: { checks: readonly Check[]; off
 
 /** Names for the columns a step uses, as they were when it ran. */
 function useSay() {
-  const { work, file, done } = useApp();
+  const { work, file, done, doneOf } = useApp();
   return (step: Step, index: number) => {
     const table = done.before[index];
-    return sayStep(step, (key) => table?.columns.find((column) => column.key === key)?.name ?? (key.includes(':') || !key ? 'a column' : key), (id) => work.files.find((other) => other.id === id && other.id !== file.id)?.name ?? 'another file');
+    const lookupFile = step.type === 'match' ? work.files.find((other) => other.id === step.file && other.id !== file.id) : undefined;
+    const lookupCols = lookupFile ? doneOf(lookupFile).view.columns : undefined;
+    const nameOf = (key: string) => table?.columns.find((column) => column.key === key)?.name ?? lookupCols?.find((column) => column.key === key)?.name ?? (key.includes(':') || !key ? 'a column' : key);
+    return sayStep(step, nameOf, (id) => work.files.find((other) => other.id === id && other.id !== file.id)?.name ?? 'another file');
   };
 }
 
@@ -126,12 +129,26 @@ function AllSteps({ checks, offer, onSave }: { checks: readonly Check[]; offer: 
 }
 
 function OneStep({ step, index }: { step: Step; index: number }) {
-  const { done, go, changeFile } = useApp();
+  const { done, go, changeFile, showRows } = useApp();
   const say = useSay();
   const result = done.steps[index];
   const table = done.before[index];
+  const after = done.before[index + 1] ?? done.view.table;
   const change = (next: Step, join?: string) => changeFile(STEP_NAMES[step.type], (item) => ({ ...item, steps: item.steps.map((other) => (other.id === step.id ? next : other)) }), join && `${step.id} ${join}`);
   const status = useMemo(() => (!step.on ? 'This step is off.' : result?.problem ?? `${result?.did ?? ''}.`.replace(/\.\.$/, '.')), [step.on, result]);
+  const changedIds = useMemo(() => {
+    if (!step.on || !table || !after || result?.problem) return [];
+    const beforeMap = new Map(table.ids.map((id, rowIdx) => [String(id), table.rows[rowIdx]]));
+    const idsOut: Array<number | string> = [];
+    after.ids.forEach((id, rowIdx) => {
+      const prev = beforeMap.get(String(id));
+      const cur = after.rows[rowIdx];
+      if (!prev || prev.length !== cur.length || prev.some((val, colIdx) => val !== cur[colIdx])) {
+        idsOut.push(id);
+      }
+    });
+    return idsOut;
+  }, [step.on, table, after, result?.problem]);
   return (
     <>
       <BackButton onClick={() => go('clean', null)}>All steps</BackButton>
@@ -140,6 +157,11 @@ function OneStep({ step, index }: { step: Step; index: number }) {
         <p className={result?.problem ? 'result is-problem' : 'result'} role="status">{status}</p>
         <div className="buttons">
           <button type="button" className="btn btn-primary btn-small" onClick={() => go('clean', null)}>Done</button>
+          {changedIds.length > 0 && changedIds.length < after.rows.length && (
+            <button type="button" className="btn btn-small" onClick={() => showRows(changedIds, `Changed by ${STEP_NAMES[step.type].toLowerCase()}`)}>
+              Show {number(changedIds.length)} changed
+            </button>
+          )}
           <button type="button" className="btn btn-small" onClick={() => { go('clean', null); changeFile('Remove a step', (item) => ({ ...item, steps: item.steps.filter((other) => other.id !== step.id) })); }}>Remove this step</button>
         </div>
         <span className="sr-only">{say(step, index)}</span>

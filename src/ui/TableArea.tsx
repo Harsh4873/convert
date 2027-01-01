@@ -5,12 +5,12 @@ import { typedCells, withCells, withoutCell, withoutRows } from '../edits';
 import { linesOf } from '../lib/cells';
 import type { NewStep } from '../lib/checks';
 import { shownColumns } from '../lib/columns';
-import { show } from '../lib/kinds';
+import { show, valueOf } from '../lib/kinds';
 import { cellKey, runStep } from '../lib/steps';
 import { layoutName } from '../panels/Reading';
 import type { Kind, RowId } from '../types';
 import { Choice } from './fields';
-import { Grid, type GridHandle, type Spot } from './Grid';
+import { Grid, type CellRange, type GridHandle, type Spot } from './Grid';
 import { Lines, WHY } from './Lines';
 import { count, number } from './parts';
 
@@ -25,6 +25,7 @@ export function TableArea({ only, onOnly, mode, onMode, line, onLine, findBox }:
   const { view, read } = done;
   const { table, habits } = view;
   const [spot, setSpot] = useState<Spot | null>(null);
+  const [range, setRange] = useState<CellRange | null>(null);
   const [find, setFind] = useState('');
   const wanted = useDeferredValue(find).trim().toLowerCase();
   const grid = useRef<GridHandle>(null);
@@ -69,6 +70,24 @@ export function TableArea({ only, onOnly, mode, onMode, line, onLine, findBox }:
   const place = spot ? table.ids.findIndex((id) => String(id) === String(spot.id)) : -1;
   const column = spot ? columns.find((one) => one.key === spot.key) : undefined;
   const leftOut = read.leftOut.length;
+  const rangeStats = useMemo(() => {
+    if (!range) return null;
+    const totalRows = rows ? rows.length : table.rows.length;
+    let cells = 0;
+    let nums = 0;
+    let total = 0;
+    for (let r = range.startRow; r <= range.endRow && r < totalRows; r += 1) {
+      const rowIndex = rows ? rows[r] : r;
+      for (let c = range.startCol; c <= range.endCol && c < columns.length; c += 1) {
+        cells += 1;
+        const col = columns[c];
+        const parsed = valueOf(table.rows[rowIndex][col.at], col.format, habits.blanks);
+        if (parsed.type === 'number' && Number.isFinite(parsed.value)) { nums += 1; total += parsed.value; }
+      }
+    }
+    if (cells <= 1) return null;
+    return { cells, nums, total, average: nums > 0 ? total / nums : null };
+  }, [range, rows, table.rows, columns, habits.blanks]);
 
   return (
     <>
@@ -106,16 +125,46 @@ export function TableArea({ only, onOnly, mode, onMode, line, onLine, findBox }:
       {mode === 'text' && lines ? (
         <>
           <Lines lines={lines} leftOut={read.leftOut} names={read.namesLine} spot={line} onSpot={onLine} label={`The original text of ${file.name}`} />
-          <LineBar line={line} lines={lines} onRow={(id) => { onMode('table'); showAll(); setSpot({ id, key: spot?.key ?? columns[0]?.key ?? '' }); setTimeout(() => grid.current?.reveal(id), 0); }} />
+          <LineBar line={line} lines={lines} onRow={(id) => { onMode('table'); showAll(); const keepKey = spot && columns.some((c) => c.key === spot.key) ? spot.key : columns[0]?.key ?? ''; setSpot({ id, key: keepKey }); setRange(null); setTimeout(() => grid.current?.reveal(id), 0); }} />
         </>
       ) : columns.length === 0 ? <p className="nothing">Every column is left out. Tick one under Columns.</p> : (
         <>
           <Grid
-            ref={grid} view={view} only={rows} spot={spot} onSpot={setSpot} column={item} onColumn={(key, byKey) => go('columns', key, byKey)} changed={changed} sorted={sorted} label={file.name}
+            ref={grid} view={view} only={rows} spot={spot} onSpot={setSpot} range={range} onRange={setRange} column={item} onColumn={(key, byKey) => go('columns', key, byKey)} changed={changed} sorted={sorted} label={file.name}
             onCells={(cells) => changeFile(Object.keys(cells).length > 1 ? 'Paste into cells' : 'Type over a cell', (one) => withCells(one, done, cells))}
           />
           {table.rows.length === 0 && <p className="nothing">{file.steps.some((step) => step.on) ? 'No rows are left after the steps under Clean up.' : 'There are names here, but no rows under them.'}</p>}
-          {place >= 0 && column ? (
+          {rangeStats ? (
+            <section className="cell-bar" aria-label="Selected range">
+              <div className="cell-text">
+                <strong>{count(rangeStats.cells, 'cell')} selected</strong>
+                <p>
+                  {rangeStats.nums > 0
+                    ? `Sum ${Number(rangeStats.total.toPrecision(12)).toLocaleString('en-US')} · Average ${Number(rangeStats.average!.toPrecision(8)).toLocaleString('en-US')} (${count(rangeStats.nums, 'number')})`
+                    : 'Press Cmd/Ctrl+C to copy the selected cells.'}
+                </p>
+              </div>
+              <div className="cell-tools">
+                <button
+                  type="button" className="btn btn-small"
+                  onClick={() => {
+                    if (!range) return;
+                    const totalRows = rows ? rows.length : table.rows.length;
+                    const linesOut: string[] = [];
+                    for (let r = range.startRow; r <= range.endRow && r < totalRows; r += 1) {
+                      const rowIndex = rows ? rows[r] : r;
+                      const outRow: string[] = [];
+                      for (let c = range.startCol; c <= range.endCol && c < columns.length; c += 1) outRow.push(table.rows[rowIndex][columns[c].at]);
+                      linesOut.push(outRow.join('\t'));
+                    }
+                    void navigator.clipboard?.writeText(linesOut.join('\n')).then(() => toast(`Copied ${count(rangeStats.cells, 'cell')}.`)).catch(() => toast('The browser didn’t allow copying.'));
+                  }}
+                >Copy range
+                </button>
+                <button type="button" className="icon-btn" aria-label="Clear range selection" onClick={() => setRange(null)}><X size={17} aria-hidden="true" /></button>
+              </div>
+            </section>
+          ) : place >= 0 && column ? (
             <CellBar
               key={`${spot!.id} ${spot!.key}`} text={table.rows[place][column.at]} where={`${column.name}, row ${number(place + 1)}`} shown={show(table.rows[place][column.at], column.format, habits.blanks)} kind={column.format.kind}
               line={typeof spot!.id === 'number' ? read.lines[spot!.id] : undefined} typed={changed.has(cellKey(spot!.id, spot!.key))}

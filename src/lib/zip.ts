@@ -135,6 +135,7 @@ export function unzip(buffer: ArrayBuffer): Packed {
   // Very large files keep these numbers in a longer record.
   if ((at === 0xffffffff || count === 0xffff) && end >= 20 && view.getUint32(end - 20, true) === 0x07064b50) {
     const long = Number(view.getBigUint64(end - 12, true));
+    if (long < 0 || long + 56 > bytes.length) throw new Error('This file is damaged or isn’t complete.');
     count = Number(view.getBigUint64(long + 32, true));
     at = Number(view.getBigUint64(long + 48, true));
   }
@@ -164,7 +165,9 @@ export function unzip(buffer: ArrayBuffer): Packed {
       if (!entry) return null;
       if (entry.locked) throw new Error('This file has a password. Remove it first, then add the file again.');
       if (entry.size > LARGEST) throw new Error('This file is too large to open here.');
+      if (entry.at < 0 || entry.at + 30 > bytes.length) throw new Error('This file is damaged or isn’t complete.');
       const from = entry.at + 30 + view.getUint16(entry.at + 26, true) + view.getUint16(entry.at + 28, true);
+      if (from + entry.packed > bytes.length) throw new Error('This file is damaged or isn’t complete.');
       const packed = bytes.subarray(from, from + entry.packed);
       if (entry.method === 0) return packed;
       if (entry.method !== 8) throw new Error('This file is packed in a way Convert can’t open.');

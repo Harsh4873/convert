@@ -1,4 +1,4 @@
-import { Copy, GripVertical } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, GripVertical } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useApp } from '../context';
 import { statsOf, type ViewColumn } from '../lib/columns';
@@ -11,6 +11,8 @@ import { Bars } from '../ui/Bars';
 import { CheckField, SelectField, TextField } from '../ui/fields';
 import { SHORT_KINDS } from '../ui/Grid';
 import { BackButton, Facts, Section, count, number } from '../ui/parts';
+import { withCells } from '../edits';
+import { cellKey } from '../lib/steps';
 import { startStep } from './stepStart';
 
 /** Change what someone chose for one column. A choice of `undefined` goes back to following the data. */
@@ -61,8 +63,15 @@ function AllColumns() {
       >
         {columns.length > 12 && <TextField label="Find a column" type="search" value={find} onChange={setFind} />}
         <ul className="column-list">
-          {seen.map((column) => {
+          {seen.map((column, shownIndex) => {
             const blank = table.rows.length - column.found.filled;
+            const fullIndex = keys.indexOf(column.key);
+            const moveCol = (by: number) => {
+              const targetIdx = fullIndex + by;
+              if (targetIdx < 0 || targetIdx >= keys.length) return;
+              const after = by < 0 ? (keys[targetIdx - 1] ?? null) : keys[targetIdx];
+              changeFile('Column order', (file) => ({ ...file, order: placeAfter(keys, column.key, after) }));
+            };
             return (
               <li
                 key={column.key} className={`${column.hidden ? 'is-off' : ''}${over === column.key && held !== column.key ? ' is-over' : ''}`} draggable={!wanted}
@@ -86,6 +95,12 @@ function AllColumns() {
                   <span>{column.name}</span>
                   <small>{SHORT_KINDS[column.format.kind]}{blank > 0 && (blank === table.rows.length ? ', all blank' : `, ${number(blank)} blank`)}</small>
                 </button>
+                {!wanted && columns.length > 1 && (
+                  <span className="step-tools">
+                    <button type="button" className="icon-btn" aria-label={`Move ${column.name} up`} disabled={shownIndex === 0} onClick={() => moveCol(-1)}><ArrowUp size={15} aria-hidden="true" /></button>
+                    <button type="button" className="icon-btn" aria-label={`Move ${column.name} down`} disabled={fullIndex >= keys.length - 1} onClick={() => moveCol(1)}><ArrowDown size={15} aria-hidden="true" /></button>
+                  </span>
+                )}
                 <GripVertical className="grip" size={16} aria-hidden="true" />
               </li>
             );
@@ -140,7 +155,9 @@ function OneColumn({ column }: { column: ViewColumn }) {
   const plain = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
   const copyColumn = async (unique: boolean) => {
     const raw = rows.map((row) => show(row[at], format, view.habits.blanks).text);
-    const list = unique ? [...new Set(raw.filter((value) => value.length > 0))] : raw;
+    const list = unique
+      ? [...new Map(raw.filter((value) => value.trim().length > 0).map((value) => [plain(value), value.trim()])).values()]
+      : raw.map((value) => value.replace(/\r?\n/g, ' '));
     try {
       await navigator.clipboard.writeText(list.join('\n'));
       toast(`Copied ${count(list.length, unique ? 'unique value' : 'value')}.`);
@@ -184,7 +201,7 @@ function OneColumn({ column }: { column: ViewColumn }) {
         )}
         {work.output.type === 'xlsx' && work.output.totals && (
           <SelectField label="In the totals row" value={usualTotal({ name: column.name, format, total: setup?.total })} onChange={(total) => set('Totals row', { total: total as Total | 'none' })}>
-            {TOTALS.filter(([id]) => isNumeric(format.kind) || id === 'none' || id === 'count').map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            {TOTALS.filter(([id]) => (isDate ? id === 'none' || id === 'count' || id === 'least' || id === 'most' : isNumeric(format.kind) || id === 'none' || id === 'count')).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </SelectField>
         )}
         {view.columns.length > 1 && (
@@ -213,6 +230,16 @@ function OneColumn({ column }: { column: ViewColumn }) {
           <p className="section-note">
             {count(stats.odd.length, 'cell')} {stats.odd.length === 1 ? 'doesn’t' : 'don’t'} fit and {stats.odd.length === 1 ? 'stays' : 'stay'} as text.{' '}
             <button type="button" className="link" onClick={() => showRows(stats.odd.map((cell) => cell.id), `${column.name} doesn’t fit`)}>{stats.odd.length === 1 ? 'Show it' : 'Show them'}</button>
+            {' · '}
+            <button
+              type="button" className="link"
+              onClick={() => {
+                const cleared = Object.fromEntries(stats.odd.map((cell) => [cellKey(cell.id, key), '']));
+                changeFile(`Clear odd cells in ${column.name}`, (item) => withCells(item, done, cleared));
+                toast(`Cleared ${count(stats.odd.length, 'odd cell')} in ${column.name}.`);
+              }}
+            >{stats.odd.length === 1 ? 'Clear it' : 'Clear them'}
+            </button>
           </p>
         )}
         <div className="buttons">

@@ -39,7 +39,7 @@ export function SetupsDialog({ state, canSave, saveName, onClose, onSave, onUse,
             <li key={setup.id}>
               {renaming?.id === setup.id ? (
                 <form className="inline-form" onSubmit={(event) => { event.preventDefault(); if (renaming.name.trim()) { onRename(setup.id, renaming.name); setRenaming(null); } }}>
-                  <TextField label="New name" wrap="bare" autoFocus value={renaming.name} maxLength={80} onChange={(next) => setRenaming({ id: setup.id, name: next })} />
+                  <TextField label="New name" wrap="bare" autoFocus value={renaming.name} maxLength={80} onChange={(next) => setRenaming({ id: setup.id, name: next })} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(null); } }} />
                   <button type="submit" className="btn">Rename</button>
                 </form>
               ) : (

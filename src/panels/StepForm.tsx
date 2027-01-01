@@ -227,7 +227,12 @@ function Match({ step, set, columns }: FormProps<'match'>) {
           <ColumnSelect label="Match this column" options={columns} value={step.mine} onChange={(mine) => set({ mine })} />
           <ColumnSelect label={`With this one in ${other.name}`} options={theirs} value={chosen} onChange={(next) => set({ theirs: next })} />
           <ColumnsPick label="Bring over" options={theirs.filter((column) => column.key !== chosen)} value={step.bring} onChange={(bring) => set({ bring: bring ?? [] })} />
-          <CheckField label="Remove rows with no match" checked={step.only} onChange={(only) => set({ only })} />
+          <Choice
+            label="Which rows to keep"
+            value={step.keepMode ?? (step.only ? 'matched' : 'all')}
+            onChange={(keepMode) => set({ keepMode, only: keepMode === 'matched' })}
+            options={[['all', 'All rows'], ['matched', 'Only matches'], ['unmatched', 'No match']] as const}
+          />
         </>
       )}
     </>

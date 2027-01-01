@@ -1,6 +1,6 @@
 import type { FileItem, Work } from '../types';
 import type { Done } from '../lib/engine';
-import { TYPES, writeText } from '../lib/output';
+import { TYPES, htmlPreview, writeText } from '../lib/output';
 import { aboutSheet, sheetOf, stackSheets, type Sheet } from '../lib/sheets';
 import { writeXlsx } from '../lib/xlsx-write';
 import { zip, type ZipFile } from '../lib/zip';
@@ -26,18 +26,41 @@ export function usualName(work: Work, current: string | null): string {
   if (files.length === 0) return 'table';
   const [first] = files;
   if (files.length === 1) return baseName(first.name);
-  const books = new Set(files.map((file) => file.name.split(', ')[0]));
-  return books.size === 1 ? [...books][0] : `${baseName(first.name)} and ${files.length - 1} more`;
+  const books = new Set(files.filter((file) => file.sheet && file.name.includes(', ')).map((file) => file.name.split(', ')[0]));
+  return books.size === 1 && files.every((file) => file.sheet && file.name.includes(', ')) ? [...books][0] : `${baseName(first.name)} and ${files.length - 1} more`;
 }
 
 // eslint-disable-next-line no-control-regex
 export const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 120) || 'table';
 
+/** Split a single table into one sheet per unique value in a chosen column. */
+function splitSheetBy(sheet: Sheet, columnName: string): Sheet[] {
+  const colIndex = sheet.columns.findIndex((column) => column.name === columnName);
+  if (colIndex < 0) return [sheet];
+  const at = sheet.at[colIndex];
+  const groups = new Map<string, { label: string; rows: string[][] }>();
+  for (const row of sheet.rows) {
+    const label = row[at]?.trim() || 'Blank';
+    const key = label.toLowerCase();
+    const bucket = groups.get(key) ?? { label, rows: [] };
+    bucket.rows.push(row);
+    groups.set(key, bucket);
+  }
+  const ordered = [...groups.values()];
+  if (ordered.length <= 1) return [sheet];
+  const limited = ordered.length > 99
+    ? [...ordered.slice(0, 99), { label: 'Other', rows: ordered.slice(99).flatMap((group) => group.rows) }]
+    : ordered;
+  return limited.map((group) => ({ ...sheet, name: group.label, rows: group.rows }));
+}
+
 /** The tables a download would hold, one for each sheet or file. */
 export function sheetsFor(work: Work, current: string | null, done: (file: FileItem) => Done): Sheet[] {
   const files = chosenFiles(work, current);
   const sheets = files.map((file) => sheetOf(sheetName(file), done(file).view));
-  return work.output.which === 'stacked' && sheets.length > 1 ? [stackSheets(files.map((file, index) => ({ ...sheets[index], name: file.name })))] : sheets;
+  const combined = work.output.which === 'stacked' && sheets.length > 1 ? [stackSheets(files.map((file, index) => ({ ...sheets[index], name: file.name })))] : sheets;
+  if (work.output.splitBy && combined.length === 1) return splitSheetBy(combined[0], work.output.splitBy);
+  return combined;
 }
 
 export async function buildDownload(work: Work, current: string | null, done: (file: FileItem) => Done, given = ''): Promise<Built> {
@@ -56,7 +79,7 @@ export async function buildDownload(work: Work, current: string | null, done: (f
       for (let index = 0; index < sheets.length; index += 1) {
         const sheet = sheets[index];
         const file = files[index];
-        const all = output.about && file ? [sheet, aboutSheet([{ name: file.name, view: done(file).view }])] : [sheet];
+        const all = output.about && !output.splitBy && file ? [sheet, aboutSheet([{ name: file.name, view: done(file).view }])] : [sheet];
         const built = await writeXlsx(all, output);
         notes.push(...built.notes);
         const wanted = safeName(sheet.name);
@@ -65,7 +88,7 @@ export async function buildDownload(work: Work, current: string | null, done: (f
         used.add(own.toLowerCase());
         packed.push({ name: `${own}.xlsx`, parts: new Uint8Array(await built.blob.arrayBuffer()) });
       }
-      return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(/\.xlsx$/i, '')}.zip`, notes, ...totals };
+      return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(/\.(?:xlsx|zip)$/i, '')}.zip`, notes, ...totals };
     }
     const all = output.about ? [...sheets, aboutSheet(files.map((file) => ({ name: file.name, view: done(file).view })))] : sheets;
     const { blob, notes } = await writeXlsx(all, output);
@@ -85,7 +108,7 @@ export async function buildDownload(work: Work, current: string | null, done: (f
     used.add(own.toLowerCase());
     return { name: `${own}.${ending}`, parts: { [Symbol.iterator]: () => parts(sheet) } };
   });
-  return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(new RegExp(`\\.${ending}$`, 'i'), '')}.zip`, notes: [], ...totals };
+  return { blob: await zip(packed, 'application/zip', new Date()), name: `${base.replace(new RegExp(`\\.(?:${ending}|zip)$`, 'i'), '')}.zip`, notes: [], ...totals };
 }
 
 /** Gather small pieces into larger ones, so a long file isn't a million tiny parts. */
@@ -103,7 +126,13 @@ export function peek(sheet: Sheet, work: Work, lines = 12): string {
   if (work.output.type === 'xlsx') return '';
   let out = '';
   let count = 0;
-  for (const part of writeText({ ...sheet, rows: sheet.rows.slice(0, 40) }, work.output.type, work.output)) {
+  // Infer SQL schema from all rows while stopping emission early for long previews.
+  const source = work.output.type === 'sql'
+    ? writeText(sheet, 'sql', work.output)
+    : work.output.type === 'html'
+      ? htmlPreview({ ...sheet, rows: sheet.rows.slice(0, 40) }, work.output)
+      : writeText({ ...sheet, rows: sheet.rows.slice(0, 40) }, work.output.type, work.output);
+  for (const part of source) {
     out += part;
     count += part.split('\n').length - 1;
     if (count >= lines) break;

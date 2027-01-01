@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp } from '../context';
 import { startReading } from '../data/open';
 import { linesOf } from '../lib/cells';
@@ -28,6 +28,9 @@ export function Reading() {
   const [other, setOther] = useState(false);
   /** Nothing typed yet, so the table stays as it was. */
   const [empty, setEmpty] = useState(false);
+  useEffect(() => {
+    if (reading.separator === null || known) { setOther(false); setEmpty(false); }
+  }, [reading.separator, known]);
   const set = (label: string, patch: Partial<ReadingChoices>, join?: string) => changeFile(label, (item) => ({ ...item, reading: { ...item.reading, ...patch } }), join);
 
   const isOther = reading.layout === 'separated' && reading.separator !== null && (other || !known);
@@ -120,6 +123,7 @@ export function Reading() {
                 onClick={() => {
                   // Which table and which letters belong to one file only.
                   const patch = Object.fromEntries((Object.keys(start) as Array<keyof ReadingChoices>).filter((key) => key !== 'encoding' && key !== 'part' && start[key] !== reading[key]).map((key) => [key, reading[key]]));
+                  if (Object.keys(patch).length === 0) { toast('Nothing to copy — only the file’s encoding or table changed.'); return; }
                   changeOthers('Reading choices', (item) => (Boolean(item.cells) === Boolean(file.cells) ? { ...item, reading: { ...item.reading, ...patch } } : item));
                   toast(others.length === 1 ? 'The other file is read the same way now.' : `The other ${number(others.length)} files are read the same way now.`);
                 }}

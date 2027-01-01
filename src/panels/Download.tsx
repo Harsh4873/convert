@@ -22,10 +22,19 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
   const sheets = useMemo(() => sheetsFor(work, file.id, doneOf), [work, file.id, doneOf]);
   const rows = sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
   const columns = Math.max(0, ...sheets.map((sheet) => sheet.columns.length));
-  const preview = useMemo(() => (sheets[0] && !excel ? peek(sheets[0], work) : ''), [sheets, work, excel]);
-  const zipped = (!excel || output.which === 'zip') && sheets.length > 1;
+  const emptySheet = sheets.some((sheet) => sheet.columns.length === 0);
+  const activeSheet = useMemo(() => {
+    const activeName = baseName(file.name).toLowerCase();
+    return sheets.find((sheet) => sheet.name.toLowerCase() === (file.sheet?.trim().toLowerCase() || activeName)) ?? sheets[0];
+  }, [sheets, file.name, file.sheet]);
+  const splitOptions = useMemo(() => {
+    const single = chosen.length === 1 ? doneOf(chosen[0]).view.columns : output.which === 'stacked' ? sheets[0]?.columns ?? [] : [];
+    return single.map((col) => col.name);
+  }, [chosen, doneOf, output.which, sheets]);
+  const preview = useMemo(() => (activeSheet && !excel ? peek(activeSheet, work) : ''), [activeSheet, work, excel]);
+  const zipped = (!excel || output.which === 'zip' || (Boolean(output.splitBy) && sheets.length > 1 && !excel)) && sheets.length > 1;
   const stacked = output.which === 'stacked' && files.length > 1;
-  const named = excel && !stacked;
+  const named = excel && !stacked && !output.splitBy;
 
   return (
     <>
@@ -41,21 +50,28 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
             <option value="one">Only {file.name}</option>
           </SelectField>
         )}
+        {splitOptions.length > 0 && (
+          <SelectField label="Split into sheets/files by" value={output.splitBy ?? ''} onChange={(splitBy) => setOutput({ splitBy })} hint={output.splitBy ? 'Up to 100 groups; extras go into Other.' : undefined}>
+            <option value="">Don’t split</option>
+            {splitOptions.map((colName) => <option key={colName} value={colName}>{colName}</option>)}
+          </SelectField>
+        )}
         <TextField label="File name" value={name} placeholder={usualName(work, file.id)} onChange={onName} maxLength={120} hint={`Ends in .${zipped ? 'zip' : TYPES[output.type].ending}`} />
         <p className="section-note">{zipped ? `${count(sheets.length, 'file')}, ` : excel && sheets.length > 1 ? `${count(sheets.length, 'sheet')}, ` : ''}{count(rows, 'row')} and {count(columns, 'column')}{sheets.length > 1 ? ' at most' : ''}</p>
+        {emptySheet && <p className="field-error" role="alert">Every sheet needs at least one ticked column before downloading.</p>}
         <div className="buttons">
-          <button type="button" className="btn btn-primary" disabled={busy || columns === 0} onClick={onDownload}><DownloadIcon size={18} aria-hidden="true" />{busy ? 'Working' : 'Download'}</button>
-          <button type="button" className="btn" disabled={columns === 0} onClick={onCopy}><Copy size={18} aria-hidden="true" />Copy table</button>
-          {!excel && sheets[0] && sheets[0].rows.length <= 5000 && (
+          <button type="button" className="btn btn-primary" disabled={busy || emptySheet} onClick={onDownload}><DownloadIcon size={18} aria-hidden="true" />{busy ? 'Working' : 'Download'}</button>
+          <button type="button" className="btn" disabled={emptySheet} onClick={onCopy}><Copy size={18} aria-hidden="true" />Copy table</button>
+          {!excel && activeSheet && activeSheet.rows.length <= 5000 && (
             <button
-              type="button" className="btn" disabled={columns === 0}
+              type="button" className="btn" disabled={activeSheet.columns.length === 0}
               onClick={async () => {
                 try {
-                  const full = [...writeText(sheets[0], output.type as Exclude<OutputType, 'xlsx'>, output)].join('');
+                  const full = [...writeText(activeSheet, output.type as Exclude<OutputType, 'xlsx'>, output)].join('');
                   await navigator.clipboard.writeText(full);
                   setCopiedText(true);
                   setTimeout(() => setCopiedText(false), 1800);
-                  toast(`Copied ${TYPES[output.type].name} text.`);
+                  toast(`Copied ${activeSheet.name} as ${TYPES[output.type].name}.`);
                 } catch {
                   toast('The browser didn’t allow copying. Try Download instead.');
                 }
@@ -82,7 +98,8 @@ export function DownloadPanel({ name, onName, busy, onDownload, onCopy, recent, 
             : output.type === 'sql' ? (
               <>
                 <CheckField label="Include CREATE TABLE at the top" checked={Boolean(output.sqlSchema)} onChange={(sqlSchema) => setOutput({ sqlSchema })} />
-                <p className="section-note">Numbers and true/false stay unquoted, blanks become NULL, and apostrophes are doubled safely.</p>
+                <TextField label="Table name" value={output.sqlTable ?? ''} placeholder={activeSheet?.name || 'data'} maxLength={80} onChange={(sqlTable) => setOutput({ sqlTable })} />
+                <p className="section-note">Columns with odd text stay TEXT. Numbers and true/false stay unquoted, blanks become NULL, and apostrophes are doubled safely.</p>
               </>
             )
               : (

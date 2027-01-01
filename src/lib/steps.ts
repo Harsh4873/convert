@@ -94,7 +94,7 @@ const byRows = (before: number, after: number) => (before === after ? 'No rows t
 const cellsChanged = (number: number) => (number === 0 ? 'Nothing to change' : `Changed ${count(number, 'cell')}`);
 
 /** A test for one cell. Numbers and dates are compared by value, words without their capitals. */
-export function cellTest(test: Test, value: string, format: Format): ((raw: string) => boolean) | string {
+export function cellTest(test: Test, value: string, format: Format, blanks = false): ((raw: string) => boolean) | string {
   const wanted = same(value);
   if (test === 'pattern') {
     const pattern = makePattern(value, 'i');
@@ -102,13 +102,13 @@ export function cellTest(test: Test, value: string, format: Format): ((raw: stri
   }
   const numeric = isNumeric(format.kind);
   const asNumber = (raw: string): number | null => {
-    const read = valueOf(raw, numeric ? format : { ...format, kind: 'number' });
+    const read = valueOf(raw, numeric ? format : { ...format, kind: 'number' }, blanks);
     return read.type === 'number' ? read.value : null;
   };
   const number = asNumber(value);
   switch (test) {
-    case 'blank': return (raw) => !raw.trim();
-    case 'filled': return (raw) => Boolean(raw.trim());
+    case 'blank': return (raw) => valueOf(raw, format, blanks).type === 'blank';
+    case 'filled': return (raw) => valueOf(raw, format, blanks).type !== 'blank';
     case 'is': return (raw) => same(raw) === wanted || (numeric && number !== null && asNumber(raw) === number);
     case 'isnt': return (raw) => !(same(raw) === wanted || (numeric && number !== null && asNumber(raw) === number));
     case 'has': return (raw) => raw.toLowerCase().includes(value.toLowerCase());
@@ -153,7 +153,12 @@ function takePart(step: Extract<Step, { type: 'part' }>): ((raw: string) => stri
       if (!(letters > 0)) return 'Say how many characters to take.';
       return step.take === 'first' ? (raw) => [...raw].slice(0, letters).join('') : (raw) => [...raw].slice(-letters).join('');
     }
-    case 'number': return (raw) => /[-\u2212]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/.exec(raw)?.[0].replace(/,/g, '') ?? '';
+    case 'number': return (raw) => {
+      const match = /(?<![A-Za-z0-9])([-\u2212])?(\d{1,3}(?:,\d{3})+|\d+)(?:[.,](\d+))?/.exec(raw);
+      if (!match) return '';
+      const sign = match[1] ? '-' : '';
+      return `${sign}${match[2].replace(/,/g, '')}${match[3] ? `.${match[3]}` : ''}`;
+    };
     default: {
       if (!a) return 'Add a pattern to look for.';
       const pattern = makePattern(a, 'i');
@@ -240,17 +245,18 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       let passes: (row: string[]) => boolean;
       if (step.column === null) {
         const formatsHere = table.columns.map((_, index) => foundIn(table, index, habits).format);
-        const tests = formatsHere.map((format) => cellTest(step.test, step.value, format));
+        const tests = formatsHere.map((format) => cellTest(step.test, step.value, format, habits.blanks));
         const wrong = tests.find((test) => typeof test === 'string');
         if (typeof wrong === 'string') return stop(wrong);
         const all = tests as Array<(raw: string) => boolean>;
+        if (all.length === 0) return { table, did: 'No columns to check' };
         if (step.test === 'pattern') passes = (row) => all[0](row.join('\t'));
         else if (ALL_CELLS.has(step.test)) passes = (row) => row.every((cell, index) => all[index](cell));
         else passes = (row) => row.some((cell, index) => all[index](cell));
       } else {
         const at = placeOf(table, step.column);
         if (at < 0) return missing(step.column);
-        const test = cellTest(step.test, step.value, foundIn(table, at, habits).format);
+        const test = cellTest(step.test, step.value, foundIn(table, at, habits).format, habits.blanks);
         if (typeof test === 'string') return stop(test);
         passes = (row) => test(row[at]);
       }
@@ -280,7 +286,7 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       if (!step.by) return stop('Say what to split at.');
       const cut = (raw: string) => {
         const parts = (step.by === ' ' ? raw.trim().split(/\s+/) : raw.split(step.by)).map((part) => part.trim());
-        const most = step.into === 'columns' && step.most > 1 ? step.most : 50;
+        const most = step.into === 'rows' ? 500 : step.most > 1 ? step.most : 500;
         return parts.length > most ? [...parts.slice(0, most - 1), parts.slice(most - 1).join(step.by === ' ' ? ' ' : step.by)] : parts;
       };
       if (step.into === 'rows') {
@@ -292,7 +298,7 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
             const next = row.slice();
             next[at] = part;
             rows.push(next);
-            ids.push(number ? `${table.ids[index]}.${number}` : table.ids[index]);
+            ids.push(number ? `s:${table.ids[index]}:${number}` : table.ids[index]);
           });
         });
         const added = rows.length - table.rows.length;
@@ -389,7 +395,14 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
           // Blank cells go last either way.
           if (one === null) return 1;
           if (two === null) return -1;
-          const difference = typeof one === 'number' && typeof two === 'number' ? one - two : typeof one === 'number' ? -1 : typeof two === 'number' ? 1 : collator.compare(one, two);
+          if (typeof one === 'number') {
+            if (typeof two !== 'number') return -1;
+            const difference = one - two;
+            if (difference) return step.by[level].down ? -difference : difference;
+            continue;
+          }
+          if (typeof two === 'number') return 1;
+          const difference = collator.compare(one, two);
           if (difference) return step.by[level].down ? -difference : difference;
         }
         return a - b;
@@ -402,7 +415,7 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       if (a < 0) return missing(step.a);
       const b = step.b ? placeOf(table, step.b) : -1;
       if (step.b && b < 0) return missing(step.b);
-      const fixed = step.b ? null : readMoney(step.value)?.value ?? readNumber(step.value, habits.comma)?.value ?? (step.value.trim().endsWith('%') ? (readNumber(step.value.trim().slice(0, -1))?.value ?? NaN) / 100 : null);
+      const fixed = step.b ? null : readMoney(step.value)?.value ?? readNumber(step.value, habits.comma)?.value ?? (step.value.trim().endsWith('%') ? (readNumber(step.value.trim().slice(0, -1), habits.comma)?.value ?? NaN) / 100 : null);
       if (!step.b && (fixed === null || Number.isNaN(fixed))) return stop('Add a number or choose a second column.');
       const kindA = foundIn(table, a, habits).format.kind;
       const kindB = b >= 0 ? foundIn(table, b, habits).format.kind : 'number';
@@ -437,7 +450,8 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       const theirs = placeOf(other.table, step.theirs || table.columns[mine].name);
       if (theirs < 0) return stop(step.theirs ? `${other.name} has no column called ${step.theirs}.` : `Choose the column in ${other.name} to match with.`);
       const bring = step.bring.map((key) => placeOf(other.table, key)).filter((index) => index >= 0);
-      if (bring.length === 0 && !step.only) return stop('Choose at least one column to bring over.');
+      const keepMode = step.keepMode ?? (step.only ? 'matched' : 'all');
+      if (bring.length === 0 && keepMode === 'all') return stop('Choose at least one column to bring over.');
       const rows = new Map<string, string[]>();
       const twice = new Set<string>();
       for (const row of other.table.rows) {
@@ -456,7 +470,8 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
         return hit;
       });
       let next = made.length > 0 ? insert(table, table.columns.length - 1, made, (_, index) => bring.map((column) => hits[index]?.[column] ?? '')) : table;
-      if (step.only) next = keepRows(next, (_, index) => hits[index] !== undefined);
+      if (keepMode === 'matched') next = keepRows(next, (_, index) => hits[index] !== undefined);
+      else if (keepMode === 'unmatched') next = keepRows(next, (_, index) => hits[index] === undefined);
       return { table: next, did: `Matched ${matched.toLocaleString('en-US')} of ${count(table.rows.length, 'row')}${doubled ? `. ${count(doubled, 'row')} had more than one match, so the first was used` : ''}` };
     }
 
@@ -473,11 +488,16 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       const columns: Column[] = by.map((index) => table.columns[index]);
       const totals = step.totals.length > 0 ? step.totals : [{ column: '', how: 'count' as Total }];
       const work: Array<(rows: number[]) => string> = [];
+      const usedKeys = new Set<string>(columns.map((column) => column.key));
       for (const total of totals) {
         const at = total.column ? placeOf(table, total.column) : -1;
         if (total.column && at < 0) return missing(total.column);
         const name = at < 0 ? 'Rows' : `${TOTAL_NAMES[total.how]} of ${table.columns[at].name}`;
-        columns.push({ key: `${step.id}:${total.how}:${total.column}`, name: freeName(columns, name) });
+        const baseKey = `${step.id}:${total.how}:${total.column}`;
+        let colKey = baseKey;
+        for (let suffix = 2; usedKeys.has(colKey); suffix += 1) colKey = `${baseKey}:${suffix}`;
+        usedKeys.add(colKey);
+        columns.push({ key: colKey, name: freeName(columns, name) });
         const read = at < 0 ? null : amounts(table, at, habits);
         work.push((rows) => {
           if (at < 0) return String(rows.length);
@@ -523,7 +543,7 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
       const ids: RowId[] = [];
       table.rows.forEach((row, index) => at.forEach((column, number) => {
         rows.push([...rest.map((from) => row[from]), table.columns[column].name, row[column]]);
-        ids.push(`${table.ids[index]}.${number}`);
+        ids.push(`st:${table.ids[index]}~${number}`);
       }));
       return { table: { columns, rows, ids }, did: `Made ${count(rows.length, 'row')} from ${table.rows.length.toLocaleString('en-US')}` };
     }
@@ -531,10 +551,10 @@ export function runStep(table: Table, step: Step, world: World): StepResult {
     case 'turn': {
       if (table.rows.length > 16_000) return stop('There are too many rows to turn into columns. Excel holds 16,384 columns.');
       const columns: Column[] = [{ key: `${step.id}:names`, name: table.columns[0]?.name ?? 'Name' }];
-      table.rows.forEach((row, index) => columns.push({ key: `${step.id}:row ${table.ids[index]}`, name: freeName(columns, row[0] || `Row ${index + 1}`) }));
+      table.rows.forEach((row, index) => columns.push({ key: `${step.id}:row ${table.ids[index]}`, name: freeName(columns, row[0]?.trim() || `Row ${index + 1}`) }));
       return {
         table: { columns, rows: table.columns.slice(1).map((column, index) => [column.name, ...table.rows.map((row) => row[index + 1])]), ids: table.columns.slice(1).map((column) => `t:${column.key.replaceAll('|', '¦')}`) },
-        did: `${count(table.columns.length - 1, 'row')} and ${count(columns.length, 'column')} now`,
+        did: `${count(Math.max(0, table.columns.length - 1), 'row')} and ${count(columns.length, 'column')} now`,
       };
     }
 
@@ -590,7 +610,11 @@ export function sayStep(step: Step, nameOf: (key: string) => string, fileName: (
     case 'change': return `${{ tidy: 'Tidy spaces', upper: 'Make capitals', lower: 'Make lowercase', title: 'Capitalize each word', sentence: 'Capitalize the first word', common: 'Use one spelling' }[step.to]}${where(step.columns)}`;
     case 'sort': return `Sort by ${step.by.map((item) => `${nameOf(item.column)}${item.down ? ' (highest first)' : ''}`).join(', then ')}`;
     case 'math': return `${nameOf(step.a)} ${{ '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by' }[step.op]} ${step.b ? nameOf(step.b) : step.value}${as(step.name)}`;
-    case 'match': return step.bring.length > 0 ? `Bring ${listed(step.bring)} from ${fileName(step.file)}` : `Keep rows that are in ${fileName(step.file)}`;
+    case 'match': {
+      const mode = step.keepMode ?? (step.only ? 'matched' : 'all');
+      if (step.bring.length > 0) return `Bring ${listed(step.bring.map(nameOf))} from ${fileName(step.file)}`;
+      return `${mode === 'unmatched' ? 'Keep rows not in' : 'Keep rows that are in'} ${fileName(step.file)}`;
+    }
     case 'group': return `Group by ${listed(step.by.map(nameOf))}`;
     case 'stack': return `Turn ${listed(step.columns.map(nameOf))} into rows`;
     case 'turn': return 'Swap rows and columns';

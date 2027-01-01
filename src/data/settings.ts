@@ -21,6 +21,8 @@ export function readOutput(value: unknown): Output {
     freeze: yes(saved.freeze, START_OUTPUT.freeze), filter: yes(saved.filter, START_OUTPUT.filter), stripes: yes(saved.stripes, START_OUTPUT.stripes),
     totals: yes(saved.totals, START_OUTPUT.totals), about: yes(saved.about, START_OUTPUT.about), plain: yes(saved.plain, START_OUTPUT.plain),
     sqlSchema: yes(saved.sqlSchema, false),
+    sqlTable: typeof saved.sqlTable === 'string' ? saved.sqlTable.slice(0, 80) : '',
+    splitBy: typeof saved.splitBy === 'string' ? saved.splitBy.slice(0, 80) : '',
   };
 }
 

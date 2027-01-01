@@ -183,7 +183,7 @@ export async function writeXlsx(sheets: readonly Sheet[], output: Pick<Output, '
 
     yield `${HEAD}<worksheet xmlns="${MAIN}" xmlns:r="${REL}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${end}${count + 1 + (output.totals ? 1 : 0)}"/>`;
     yield `<sheetViews><sheetView${number === 1 ? ' tabSelected="1"' : ''} workbookViewId="0">${output.freeze && count > 0 ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' : ''}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>`;
-    yield `<cols>${widths.map((item, index) => `<col min="${index + 1}" max="${index + 1}" width="${item.toFixed(2)}"${base[index] ? ` style="${base[index]}"` : ''} customWidth="1"/>`).join('')}</cols><sheetData>`;
+    yield `<cols>${widths.length ? widths.map((item, index) => `<col min="${index + 1}" max="${index + 1}" width="${item.toFixed(2)}"${base[index] ? ` style="${base[index]}"` : ''} customWidth="1"/>`).join('') : '<col min="1" max="1" width="12" customWidth="1"/>'}</cols><sheetData>`;
     const head = styles.id('General', 'head', false, false);
     yield `<row r="1" ht="20" customHeight="1">${columns.map(({ name }, index) => `<c r="${letters[index]}1" s="${head}" t="s"><v>${strings.id(name)}</v></c>`).join('')}</row>`;
 
@@ -252,7 +252,8 @@ export async function writeXlsx(sheets: readonly Sheet[], output: Pick<Output, '
           if (value.type === 'number') numbers.push(value.value);
         }
         const sum = numbers.reduce((total, item) => total + item, 0);
-        const result = kind === 'count' ? filled : numbers.length === 0 ? 0 : kind === 'average' ? sum / numbers.length : kind === 'sum' ? sum : numbers.reduce((best, item) => (kind === 'least' ? Math.min(best, item) : Math.max(best, item)));
+        if (kind !== 'count' && numbers.length === 0) return `${ref}/>`;
+        const result = kind === 'count' ? filled : kind === 'average' ? sum / numbers.length : kind === 'sum' ? sum : numbers.reduce((best, item) => (kind === 'least' ? Math.min(best, item) : Math.max(best, item)));
         return `${ref}><f>SUBTOTAL(${TOTAL_CODES[kind]},${letters[index]}2:${letters[index]}${count + 1})</f><v>${result}</v></c>`;
       }).join('')}</row>`;
     }
@@ -270,7 +271,7 @@ export async function writeXlsx(sheets: readonly Sheet[], output: Pick<Output, '
   const quoted = titles.map((title) => `'${escapeXml(title.replace(/'/g, "''"))}'`);
   const areas = plans.flatMap((plan, index) => {
     const count = plan.to - plan.from;
-    if (count === 0) return [];
+    if (count === 0 || plan.columns.length === 0) return [];
     const area = `${quoted[index]}!$A$1:$${letterOf(plan.columns.length - 1)}$${count + 1}`;
     return [...(output.filter ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${area}</definedName>`] : []), `<definedName name="_xlnm.Print_Titles" localSheetId="${index}">${quoted[index]}!$1:$1</definedName>`];
   });

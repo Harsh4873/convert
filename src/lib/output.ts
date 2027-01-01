@@ -7,7 +7,7 @@ export const TYPES: Record<OutputType, { name: string; ending: string; mime: str
   csv: { name: 'CSV', ending: 'csv', mime: 'text/csv;charset=utf-8', about: 'Commas between cells' },
   tsv: { name: 'Tabs', ending: 'tsv', mime: 'text/tab-separated-values;charset=utf-8', about: 'Tabs between cells' },
   json: { name: 'JSON', ending: 'json', mime: 'application/json;charset=utf-8', about: 'A list of records' },
-  sql: { name: 'SQL', ending: 'sql', mime: 'application/sql;charset=utf-8', about: 'INSERT statements for a database table' },
+  sql: { name: 'SQL', ending: 'sql', mime: 'application/sql;charset=utf-8', about: 'INSERT statements (and optional CREATE TABLE) for a database' },
   md: { name: 'Markdown', ending: 'md', mime: 'text/markdown;charset=utf-8', about: 'A table for notes and GitHub' },
   tex: { name: 'LaTeX', ending: 'tex', mime: 'application/x-tex;charset=utf-8', about: 'A table for a paper' },
   html: { name: 'Web page', ending: 'html', mime: 'text/html;charset=utf-8', about: 'A page with the table on it' },
@@ -63,24 +63,24 @@ function sqlType(sheet: Sheet, index: number): string {
   if (format.kind === 'truth') return 'BOOLEAN';
   if (format.kind === 'date') return 'DATE';
   if (format.kind === 'datetime') return 'TIMESTAMP';
-  if (format.kind === 'money' || format.kind === 'percent') return 'REAL';
-  if (format.kind === 'number') {
+  if (format.kind === 'number' || format.kind === 'money' || format.kind === 'percent') {
     let sawNumber = false;
-    let allInt = !format.power;
+    let allInt = format.kind === 'number' && !format.power;
     for (const row of sheet.rows) {
       const read = valueOf(row[at], format, sheet.blanks);
-      if (read.type === 'number' && Number.isFinite(read.value)) {
-        sawNumber = true;
-        if (!Number.isSafeInteger(read.value)) { allInt = false; break; }
-      }
+      if (read.type === 'blank') continue;
+      if (read.type !== 'number' || !Number.isFinite(read.value)) return 'TEXT';
+      sawNumber = true;
+      if (allInt && !Number.isSafeInteger(read.value)) allInt = false;
     }
-    return sawNumber && allInt ? 'INTEGER' : 'REAL';
+    if (!sawNumber) return 'TEXT';
+    return allInt ? 'INTEGER' : 'REAL';
   }
   return 'TEXT';
 }
 
-function* sql(sheet: Sheet, includeSchema = false): Generator<string> {
-  const tableName = sqlIdentifier(sheet.name, 'data');
+function* sql(sheet: Sheet, includeSchema = false, customTable = ''): Generator<string> {
+  const tableName = sqlIdentifier(customTable.trim() || sheet.name, 'data');
   const used = new Set<string>();
   const cols = sheet.columns.map((column, index) => {
     const base = sqlIdentifier(column.name, `col_${index + 1}`);
@@ -150,7 +150,7 @@ function* webPage(sheet: Sheet, cell: Writer): Generator<string> {
 }
 
 /** Write a table as text, a piece at a time. */
-export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, output: Pick<Output, 'plain' | 'sqlSchema'>): Generator<string> {
+export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, output: Pick<Output, 'plain' | 'sqlSchema' | 'sqlTable'>): Generator<string> {
   const formats = sheet.columns.map((column) => column.format);
   const cell: Writer = output.plain ? (raw, column) => plainText(raw, formats[column], sheet.blanks) : (raw) => raw;
   const shown: Writer = output.plain ? cell : (raw, column) => show(raw, formats[column], sheet.blanks).text;
@@ -158,11 +158,17 @@ export function* writeText(sheet: Sheet, type: Exclude<OutputType, 'xlsx'>, outp
     case 'csv': yield* separated(sheet, ',', cell); break;
     case 'tsv': yield* separated(sheet, '\t', cell); break;
     case 'json': yield* json(sheet); break;
-    case 'sql': yield* sql(sheet, output.sqlSchema); break;
+    case 'sql': yield* sql(sheet, output.sqlSchema, output.sqlTable); break;
     case 'md': yield* markdown(sheet, shown); break;
     case 'tex': yield* latex(sheet, shown); break;
     default: yield* webPage(sheet, shown);
   }
+}
+
+export function htmlPreview(sheet: Sheet, output: Pick<Output, 'plain'>): Generator<string> {
+  const formats = sheet.columns.map((column) => column.format);
+  const shown: Writer = output.plain ? (raw, column) => plainText(raw, formats[column], sheet.blanks) : (raw, column) => show(raw, formats[column], sheet.blanks).text;
+  return htmlTable(sheet, shown);
 }
 
 /** The table for the clipboard: one form keeps its cells in a spreadsheet, the other in a document. */

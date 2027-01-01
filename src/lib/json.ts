@@ -8,7 +8,7 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 const isObject = (value: Json | undefined): value is { [key: string]: Json } => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Digits past what JavaScript can hold are kept by reading the number as text. */
-const LONG_NUMBER = /"(?:\\.|[^"\\])*"|-?\d{16,}(?![\d.eE])/g;
+const LONG_NUMBER = /"(?:\\.|[^"\\])*"|(?<![.\d])-?\d{16,}(?![\d.eE])/g;
 const NOT_JSON = /"(?:\\.|[^"\\])*"|\b(?:NaN|-?Infinity)\b/g;
 
 function parse(text: string): Json | undefined {

@@ -11,7 +11,7 @@ https://harsh.bet/convert/
 - Points at likely mistakes: repeated rows, one name spelled two ways, a total that would be counted twice, dates that could be read two ways.
 - Cleans up in steps that can be changed, moved or turned off later: keep or remove rows, repeats, sorting, groups, find and replace, blanks, splitting and joining columns, sums, look-ups from another file, and turning a table on its side.
 - Lets you type over any cell, with undo.
-- Writes Excel files with real numbers and dates, and CSV, tabs, JSON, Markdown, LaTeX and web pages. Several files can go in one workbook, a zip or one table.
+- Writes Excel files with real numbers and dates, and CSV, tabs, JSON, SQL (`INSERT` with optional `CREATE TABLE` and custom table name), Markdown, LaTeX and web pages. Several files can go in one workbook, a zip or one table, and single tables can be split into sheets or zipped files by any column.
 - Saves a setup for files that keep coming back, and offers it when it sees the same columns.
 - Works offline and installs as an app. Files are read in the browser and never uploaded.
 

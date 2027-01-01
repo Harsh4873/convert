@@ -15,6 +15,7 @@ const TALLEST = 12_000_000;
 export const SHORT_KINDS: Record<Kind, string> = { text: 'Text', number: 'Number', money: 'Money', percent: 'Percent', date: 'Date', datetime: 'Date and time', time: 'Time', truth: 'True or false', link: 'Link', mixed: 'Mixed' };
 
 export interface Spot { id: RowId; key: string }
+export interface CellRange { startRow: number; startCol: number; endRow: number; endCol: number }
 export interface GridHandle { edit: () => void; focus: () => void; reveal: (id: RowId) => void }
 
 interface GridProps {
@@ -23,6 +24,8 @@ interface GridProps {
   only: readonly number[] | null;
   spot: Spot | null;
   onSpot: (spot: Spot | null) => void;
+  range?: CellRange | null;
+  onRange?: (range: CellRange | null) => void;
   /** The column open in the side panel. */
   column: string | null;
   /** `byKey` when it was opened from the keyboard, so focus should follow. */
@@ -49,12 +52,13 @@ function widthsOf(view: View, columns: readonly ViewColumn[]): number[] {
 const oneLine = (text: string) => (text.length > 300 ? text.slice(0, 300) : text).replace(/\s*\n\s*/g, ' ↵ ');
 
 /** The table. Only the cells in view are drawn, so a long file scrolls as easily as a short one. */
-export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only, spot, onSpot, column, onColumn, onCells, changed, sorted, label }, handle) {
+export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only, spot, onSpot, range, onRange, column, onColumn, onCells, changed, sorted, label }, handle) {
   const box = useRef<HTMLDivElement>(null);
   const base = useId();
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [size, setSize] = useState({ width: 900, height: 600 });
   const [draft, setDraft] = useState<string | null>(null);
+  const anchor = useRef<{ row: number; col: number } | null>(null);
   /** Closing the field also takes the focus from it, which must not save it a second time. */
   const typing = useRef(false);
   /** The row the arrow keys are on, where -1 is the names. */
@@ -108,20 +112,35 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
     setScroll({ top: element.scrollTop, left: element.scrollLeft });
   }, [ratio, room, lefts, widths, size.width]);
 
-  const move = useCallback((place: number, cell: number) => {
+  const move = useCallback((place: number, cell: number, extend = false) => {
     if (columns.length === 0) return;
     const nextCell = Math.max(0, Math.min(columns.length - 1, cell));
     if (place < 0 || count === 0) {
       setHeaded(true);
+      onRange?.(null);
+      anchor.current = null;
       onSpot(count > 0 ? { id: ids[rowAt(0)], key: columns[nextCell].key } : null);
       reveal(0, nextCell);
       return;
     }
     const nextRow = Math.min(count - 1, place);
     setHeaded(false);
+    if (extend && isOn && !headed) {
+      const origin = anchor.current ?? { row, col: at };
+      anchor.current = origin;
+      onRange?.({
+        startRow: Math.min(origin.row, nextRow),
+        startCol: Math.min(origin.col, nextCell),
+        endRow: Math.max(origin.row, nextRow),
+        endCol: Math.max(origin.col, nextCell),
+      });
+    } else {
+      anchor.current = { row: nextRow, col: nextCell };
+      onRange?.(null);
+    }
     onSpot({ id: ids[rowAt(nextRow)], key: columns[nextCell].key });
     reveal(nextRow, nextCell);
-  }, [columns, count, ids, onSpot, reveal, rowAt]);
+  }, [at, columns, count, headed, ids, isOn, onRange, onSpot, reveal, row, rowAt]);
 
   const raw = isOn ? rows[rowAt(row)][columns[at].at] : '';
   const edit = useCallback((start?: string) => {
@@ -162,7 +181,7 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
     const here = headed ? -1 : Math.max(0, row);
     const cell = Math.max(0, at);
     const start = !isOn && !headed;
-    const go = (place: number, next: number) => { event.preventDefault(); move(start ? 0 : place, start ? 0 : next); };
+    const go = (place: number, next: number) => { event.preventDefault(); move(start ? 0 : place, start ? 0 : next, event.shiftKey); };
     switch (event.key) {
       case 'ArrowDown': go(far ? count - 1 : here + 1, cell); return;
       case 'ArrowUp': go(far ? 0 : here - 1, cell); return;
@@ -177,9 +196,11 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
         event.preventDefault();
         if (headed && at >= 0) onColumn(columns[at].key, true); else edit();
         return;
-      case 'Escape': if (spot) onSpot(null); return;
+      case 'Escape': if (range) onRange?.(null); else if (spot) onSpot(null); return;
       case 'Backspace':
       case 'Delete': if (isOn && !headed && raw) { event.preventDefault(); onCells({ [cellKey(ids[rowAt(row)], columns[at].key)]: '' }); } return;
+      // Let "/" bubble to the window Find shortcut instead of overwriting the selected cell.
+      case '/': if (!far && !event.altKey) return; break;
       default: if (event.key.length === 1 && !far && !event.altKey && isOn && !headed && !event.nativeEvent.isComposing) { event.preventDefault(); if (event.key === ' ') edit(); else edit(event.key); }
     }
   };
@@ -187,6 +208,18 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
   const onCopy = (event: ClipboardEvent) => {
     if (draft !== null || !isOn || event.target !== event.currentTarget) return;
     event.preventDefault();
+    if (range) {
+      const lines: string[] = [];
+      for (let r = range.startRow; r <= range.endRow && r < count; r += 1) {
+        const line: string[] = [];
+        for (let c = range.startCol; c <= range.endCol && c < columns.length; c += 1) {
+          line.push(rows[rowAt(r)][columns[c].at]);
+        }
+        lines.push(line.join('\t'));
+      }
+      event.clipboardData.setData('text/plain', lines.join('\n'));
+      return;
+    }
     event.clipboardData.setData('text/plain', headed ? columns[at].name : raw);
   };
 
@@ -210,6 +243,19 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
     // On a touch screen a second tap opens the cell, as a double click does with a mouse.
     if (again && event.pointerType === 'touch') { edit(); return; }
     setHeaded(false);
+    if (event.shiftKey && isOn && !headed) {
+      const origin = anchor.current ?? { row, col: at };
+      anchor.current = origin;
+      onRange?.({
+        startRow: Math.min(origin.row, place),
+        startCol: Math.min(origin.col, cell),
+        endRow: Math.max(origin.row, place),
+        endCol: Math.max(origin.col, cell),
+      });
+    } else {
+      anchor.current = { row: place, col: cell };
+      onRange?.(null);
+    }
     onSpot({ id: ids[rowAt(place)], key: columns[cell].key });
   };
 
@@ -251,10 +297,11 @@ export const Grid = forwardRef<GridHandle, GridProps>(function Grid({ view, only
               {columns.slice(from, to).map((item, step) => {
                 const cell = from + step;
                 const isHere = place === row && cell === at;
+                const inRange = Boolean(range && place >= range.startRow && place <= range.endRow && cell >= range.startCol && cell <= range.endCol);
                 const text = cells[item.at];
                 const { text: shown, odd } = show(text, item.format, view.habits.blanks);
                 const marker = shown === '' && text.trim() !== '';
-                const classes = `grid-cell${isNumeric(item.format.kind) && !odd ? ' is-number' : ''}${odd ? ' is-odd' : ''}${marker ? ' is-marker' : ''}${isHere && !headed ? ' is-on' : ''}${changed.has(cellKey(ids[index], item.key)) ? ' is-changed' : ''}`;
+                const classes = `grid-cell${isNumeric(item.format.kind) && !odd ? ' is-number' : ''}${odd ? ' is-odd' : ''}${marker ? ' is-marker' : ''}${inRange ? ' is-in-range' : ''}${isHere && !headed ? ' is-on' : ''}${changed.has(cellKey(ids[index], item.key)) ? ' is-changed' : ''}`;
                 return (
                   <div
                     key={item.key} id={isHere ? `${base}c` : undefined} role="gridcell" aria-colindex={cell + 2} aria-selected={isHere || undefined} className={classes} style={{ left: lefts[cell], width: widths[cell] }}

@@ -247,6 +247,7 @@ code { font-family: var(--mono); font-size: 13px; }
 .grid-cell.is-marker { color: var(--faint); }
 .grid-cell.is-odd { background: var(--warn-soft); color: var(--warn); }
 .grid-cell.is-changed::before { position: absolute; top: 0; right: 0; border: 4px solid; border-color: var(--accent) var(--accent) transparent transparent; content: ''; }
+.grid-cell.is-in-range { background: var(--accent-soft); }
 .grid-cell.is-on { z-index: 1; box-shadow: inset 0 0 0 2px var(--accent); }
 .grid-cell:has(textarea) { overflow: visible; }
 .grid-cell textarea { position: absolute; top: 0; left: 0; z-index: 4; width: max(100%, 180px); min-height: 100%; padding: 5px 9px; resize: none; border: 2px solid var(--accent); border-radius: 0; background: var(--canvas); font-size: 14px; line-height: 20px; text-align: left; }
@@ -508,8 +509,10 @@ input[type='radio'] { flex: none; width: 19px; height: 19px; margin: 0; accent-c
 
   .search { flex: 1 1 130px; }
   .tools-note { flex-basis: 100%; margin: 0; }
-  .btn-small { min-height: 40px; }
-  .step-tools .icon-btn { width: 36px; height: 40px; }
+  .search .input, .grid-cell textarea, textarea.mono { font-size: 16px; }
+  .files .icon-btn { width: 40px; height: 40px; }
+  .btn-small { min-height: 44px; }
+  .step-tools .icon-btn { width: 42px; height: 42px; }
   .column-list > li > button { min-height: 46px; }
   .start { padding-top: 14px; }
 

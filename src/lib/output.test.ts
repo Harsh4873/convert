@@ -177,6 +177,7 @@ describe('text files', () => {
     expect(JSON.parse(write(records, 'json'))).toEqual([{ a: 1, b: true, 'a 2': 'x' }, { a: null, b: false, 'a 2': '2026' }]);
     expect(JSON.parse(write(small, 'json'))[0]).toEqual({ Item: 'Pear', Price: 1204.5, Sold: '2026-12-25', Note: 'a, "b"' });
     expect(JSON.parse(write(sheet('a,b'), 'json'))).toEqual([{ 'Column 1': 'a', 'Column 2': 'b' }]);
+    expect(viewOf('{"x": 0.1234567890123456}').table.columns.map((c) => c.name)).toEqual(['Name', 'Value']);
   });
 
   it('writes SQL INSERT statements with safe quoting and typed literals', () => {
@@ -188,6 +189,8 @@ describe('text files', () => {
     ].join('\n'));
     const withSchema = [...writeText(sheet('Count,Price,Paid,Day,Name\n3,$4.50,true,2026-12-25,Ann'), 'sql', { plain: false, sqlSchema: true })].join('');
     expect(withSchema).toContain('CREATE TABLE "data" (\n  "count" INTEGER,\n  "price" REAL,\n  "paid" BOOLEAN,\n  "day" DATE,\n  "name" TEXT\n);\n\nINSERT INTO "data"');
+    const oddFallback = [...writeText(sheet('Item,Price\nA,$4.50\nB,$5.00\nC,$6.00\nD,call for price'), 'sql', { plain: false, sqlSchema: true, sqlTable: 'Items List' })].join('');
+    expect(oddFallback).toContain('CREATE TABLE "items_list" (\n  "item" TEXT,\n  "price" TEXT\n);');
   });
 
   it('writes tables for Markdown, papers and web pages', () => {
